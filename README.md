@@ -27,6 +27,59 @@
 
 ---
 
+## Changes made in this installation
+
+This copy of OpenUltron was installed and configured as follows:
+
+| Step | Detail |
+|------|--------|
+| Source | Cloned from `https://github.com/codeWithNitish01/OpenUltron.git` into `C:\www\New folder` |
+| Python | Installed with `uv sync --extra desktop --extra voice --extra ultron-desktop --extra browser` (CPython 3.12.10, `.venv` at `C:\www\New folder\.venv`) |
+| Frontend | Installed with `npx -y npm@11.19.0 install` in `frontend/` |
+| PostgreSQL | Service `postgresql-x64-18-5006` running on port `5006`; database `ultron_db` exists |
+| DB credentials | `postgresql://postgres:Password09!@localhost:5006/ultron_db` (user `postgres`, password `Password09!`) |
+| Git remote | Added origin `https://github.com/harys-rifai/Ultimate-Ultron-avenger.git`, branch `main`, pushed all changes |
+| Scripts added | `run.sh` (launcher), `push.sh` (init + remote + commit + push to origin main) |
+
+### Connection URL for the `db_query` tool
+
+The `db_query` tool supports PostgreSQL via a `db_url` parameter. Use:
+
+```
+postgresql://postgres:Password09!@localhost:5006/ultron_db
+```
+
+The `db_query` PostgreSQL backend requires `psycopg2-binary` (not a project dependency). Install it first:
+
+```
+uv pip install psycopg2-binary
+```
+
+### Run scripts
+
+| Script | Purpose |
+|--------|---------|
+| `run.sh` | Starts Ultron: checks for `.venv/Scripts/python.exe`, then runs `python -m ultron.launcher "$@"` |
+| `push.sh` | Inits git (if needed), adds/sets origin, branches to `main`, stages all, commits, pushes to `origin main` |
+
+### Start the app
+
+Git Bash (this folder):
+```
+./run.sh
+```
+
+Windows PowerShell / CMD:
+```
+Start Ultron.cmd
+```
+or:
+```
+.venv\Scripts\python.exe -m ultron.launcher
+```
+
+---
+
 ## Get it
 
 | 💻 **PC (Windows 10/11)** | 📱 **Phone (Android)** |
@@ -203,10 +256,10 @@ Full write-up: [SECURITY-ASSESSMENT.md](SECURITY-ASSESSMENT.md). Found a vulnera
 
 ```
  you ──voice──▶ orb / HUD ──▶ Ultron server (127.0.0.1:8000)
-                                   │
-                                   ├──▶ OmniRoute (127.0.0.1:20128) ──▶ NVIDIA Nemotron (free)
-                                   │                                 └─▶ OpenRouter :free models
-                                   └──▶ Ollama (127.0.0.1:11434) ── local fallback + vision
+                                    │
+                                    ├──▶ OmniRoute (127.0.0.1:20128) ──▶ NVIDIA Nemotron (free)
+                                    │                                 └─▶ OpenRouter :free models
+                                    └──▶ Ollama (127.0.0.1:11434) ── local fallback + vision
 ```
 
 ## Requirements
@@ -482,7 +535,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Most wanted: **testing the Android app o
 
 ---
 
-
 ## Credits: OpenJarvis
 
 Open Ultron would not exist without **[OpenJarvis](https://github.com/open-jarvis/OpenJarvis)**, created and owned by the **[open-jarvis](https://github.com/open-jarvis)** organization and developed at Stanford's **[Hazy Research](https://hazyresearch.stanford.edu/)** and **[Scaling Intelligence Lab](https://scalingintelligence.stanford.edu/)** ([Stanford SAIL](https://ai.stanford.edu/)), as part of the [Intelligence Per Watt](https://www.intelligence-per-watt.ai/) research initiative.
@@ -498,7 +550,7 @@ Open Ultron is a derivative work used under the [Apache License 2.0](LICENSE); t
 ```bibtex
 @misc{saadfalcon2026openjarvispersonalaipersonal,
       title={OpenJarvis: Personal AI, On Personal Devices},
-      author={Jon Saad-Falcon and Avanika Narayan and Robby Manihani and Tanvir Bhathal and Herumb Shandilya and Hakki Orhun Akengin and Gabriel Bo and Andrew Park and Matthew Hart and Caia Costello and Chuan Li and Christopher Ré and Azalia Mirhoseini},
+      author={Jon Saad-Falcon and Avanika Narayan and Robby Manihani and Tanvir Bhathal and Herumb Shandilya and Hakki Orhun Akengin and Gabriel Bo and Andrew Park and Matthew Hart and Caia Costello and Chuan Li, Christopher Ré and Azalia Mirhoseini},
       year={2026},
       eprint={2605.17172},
       archivePrefix={arXiv},
