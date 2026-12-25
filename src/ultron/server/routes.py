@@ -176,7 +176,8 @@ def _audit_stream_response(response, *, source: str, session_id: str):
                 chunk = json.loads(payload)
             except json.JSONDecodeError:
                 return
-            for choice in chunk.get("choices", []):
+            choices = chunk.get("choices", [])
+            for choice in choices if isinstance(choices, list) else []:
                 delta = choice.get("delta", {})
                 content = delta.get("content") if isinstance(delta, dict) else None
                 if isinstance(content, str):

@@ -86,13 +86,8 @@ class PostgresAuditStore:
     def _connect(self):
         if self._connection is not None and not self._connection.closed:
             return self._connection
-        try:
-            import psycopg2
-        except ImportError as exc:
-            raise RuntimeError(
-                "Install PostgreSQL audit support with "
-                "`uv sync --extra postgres-audit`."
-            ) from exc
+        import psycopg2
+
         self._connection = psycopg2.connect(self._dsn, connect_timeout=2)
         return self._connection
 
@@ -118,9 +113,10 @@ class PostgresAuditStore:
             if time.monotonic() < self._retry_after:
                 raise RuntimeError("PostgreSQL audit retry is cooling down.")
 
-            connection = self._connect()
-            now = time.monotonic()
+            connection = None
             try:
+                connection = self._connect()
+                now = time.monotonic()
                 with connection.cursor() as cursor:
                     if not self._schema_ready:
                         cursor.execute(_CREATE_TABLE)
@@ -152,11 +148,22 @@ class PostgresAuditStore:
                     self._next_prune = now + _PRUNE_INTERVAL_S
                 self._retry_after = 0.0
             except Exception:
-                try:
-                    connection.rollback()
-                finally:
-                    self.close()
-                    self._retry_after = time.monotonic() + _RETRY_DELAY_S
+                if connection is not None:
+                    try:
+                        connection.rollback()
+                    except Exception as cleanup_error:
+                        logger.warning(
+                            "PostgreSQL audit rollback failed (%s).",
+                            type(cleanup_error).__name__,
+                        )
+                    try:
+                        self.close()
+                    except Exception as cleanup_error:
+                        logger.warning(
+                            "PostgreSQL audit connection cleanup failed (%s).",
+                            type(cleanup_error).__name__,
+                        )
+                self._retry_after = time.monotonic() + _RETRY_DELAY_S
                 raise
 
     def close(self) -> None:
@@ -207,10 +214,10 @@ def _get_store() -> PostgresAuditStore | None:
 
 
 def _record(event_type: str, **fields: Any) -> bool:
-    store = _get_store()
-    if store is None:
-        return False
     try:
+        store = _get_store()
+        if store is None:
+            return False
         store.write(event_type, **fields)
     except Exception as exc:
         detail = (
@@ -220,7 +227,9 @@ def _record(event_type: str, **fields: Any) -> bool:
             else "PostgreSQL audit write failed (%s); events may be missing."
         )
         if "%s" in detail:
-            _warn_limited(f"postgres-write-{type(exc).__name__}", detail, type(exc).__name__)
+            _warn_limited(
+                f"postgres-write-{type(exc).__name__}", detail, type(exc).__name__
+            )
         else:
             _warn_limited("postgres-driver", detail)
         return False
@@ -234,7 +243,11 @@ def record_chat(
     source: str,
     session_id: str | None = None,
 ) -> bool:
-    if role not in {"user", "assistant"} or not content.strip():
+    if (
+        role not in {"user", "assistant"}
+        or not isinstance(content, str)
+        or not content.strip()
+    ):
         return False
     return _record(
         "chat",
