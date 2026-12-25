@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from ultron.core.config import UltronConfig
+from ultron.core.events import Event, EventBus, EventType
 from ultron.server import postgres_audit, routes, ultron_brain
 from ultron.server.app import create_app
 
@@ -67,6 +68,43 @@ def _app():
     return create_app(engine, "test-model", config=config)
 
 
+def test_app_subscribes_and_unsubscribes_agent_tool_audit(monkeypatch):
+    events = []
+    monkeypatch.setattr(
+        postgres_audit,
+        "record_tool_action",
+        lambda *args, **kwargs: events.append((args, kwargs)),
+    )
+    bus = EventBus()
+    engine = MagicMock()
+    engine.engine_id = "mock"
+    engine.health.return_value = True
+    engine.list_models.return_value = ["test-model"]
+    config = UltronConfig()
+    config.analytics.enabled = False
+    config.traces.enabled = False
+    config.security.enabled = False
+    app = create_app(engine, "test-model", bus=bus, config=config)
+    callback = app.state._audit_tool_callback
+
+    bus.publish(
+        EventType.TOOL_CALL_END,
+        {
+            "tool": "calculator",
+            "agent": "agent-1",
+            "success": True,
+            "latency": 0.1,
+            "result": "4",
+            "metadata": {"arguments": {"expression": "2+2"}},
+        },
+    )
+    assert events[0][0][:2] == ("agent-1", "calculator")
+
+    with TestClient(app):
+        pass
+    assert callback not in bus._subscribers[EventType.TOOL_CALL_END]
+
+
 def test_postgres_store_redacts_chat_and_prunes_old_rows():
     connection = _Connection()
     store = postgres_audit.PostgresAuditStore("postgresql://not-used", "harys")
@@ -94,7 +132,38 @@ def test_postgres_store_redacts_chat_and_prunes_old_rows():
     assert "hunter2" not in insert[8]
     assert "dbPass09" not in insert[8]
     assert insert[8].count("[hidden]") >= 2
+    assert postgres_audit._INSERT.count("%s") == len(insert)
     assert connection.commits == 1
+
+
+def test_agent_tool_events_capture_name_outcome_and_duration(monkeypatch):
+    events = []
+    monkeypatch.setattr(
+        postgres_audit,
+        "record_tool_action",
+        lambda *args, **kwargs: events.append((args, kwargs)),
+    )
+    event = Event(
+        EventType.TOOL_CALL_END,
+        timestamp=123,
+        data={
+            "tool": "web_search",
+            "agent": "agent-1",
+            "success": True,
+            "latency": 0.25,
+            "result": "two pages",
+            "metadata": {"arguments": {"query": "weather"}},
+        },
+    )
+
+    postgres_audit.record_tool_call_event(event)
+
+    assert events == [
+        (
+            ("agent-1", "web_search", {"query": "weather"}, "two pages"),
+            {"source": "agent_tool", "success": True, "duration_ms": 250.0},
+        )
+    ]
 
 
 def test_http_middleware_records_metadata_for_api_requests(monkeypatch):
@@ -119,10 +188,16 @@ def test_http_middleware_records_metadata_for_api_requests(monkeypatch):
 
 def test_chat_completion_records_user_and_assistant(monkeypatch):
     events = []
+    requests = []
     monkeypatch.setattr(
         routes,
         "record_chat",
         lambda role, content, **kwargs: events.append((role, content, kwargs)),
+    )
+    monkeypatch.setattr(
+        postgres_audit,
+        "record_http_request",
+        lambda *args, **kwargs: requests.append((args, kwargs)),
     )
     client = TestClient(_app())
 
@@ -141,6 +216,7 @@ def test_chat_completion_records_user_and_assistant(monkeypatch):
     ]
     assert events[0][2]["source"] == "chat_api"
     assert events[0][2]["session_id"] == events[1][2]["session_id"]
+    assert requests[0][0][:3] == ("POST", "/v1/chat/completions", 200)
 
 
 def test_streaming_chat_records_completed_assistant_text(monkeypatch):

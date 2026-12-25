@@ -286,6 +286,14 @@ def create_app(
     app.state.model = model
     app.state.agent = agent
     app.state.bus = bus
+    app.state._audit_bus = bus
+    app.state._audit_tool_callback = None
+    if bus is not None:
+        from ultron.core.events import EventType
+        from ultron.server.postgres_audit import record_tool_call_event
+
+        bus.subscribe(EventType.TOOL_CALL_END, record_tool_call_event)
+        app.state._audit_tool_callback = record_tool_call_event
     app.state.engine_name = engine_name
     app.state.agent_name = agent_name or (
         getattr(agent, "agent_id", None) if agent else None
@@ -424,6 +432,12 @@ def create_app(
 
         from ultron.server.postgres_audit import close_postgres_audit_store
 
+        audit_bus = getattr(app.state, "_audit_bus", None)
+        audit_callback = getattr(app.state, "_audit_tool_callback", None)
+        if audit_bus is not None and audit_callback is not None:
+            from ultron.core.events import EventType
+
+            audit_bus.unsubscribe(EventType.TOOL_CALL_END, audit_callback)
         close_postgres_audit_store()
 
     # Wire up trace store if traces are enabled.

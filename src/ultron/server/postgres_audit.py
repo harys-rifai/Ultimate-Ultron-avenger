@@ -30,9 +30,10 @@ _URL_CREDENTIALS = re.compile(
 _INSERT = """
 INSERT INTO ultron_audit_events (
     event_type, actor, source, session_id, method, path, status_code,
-    role, content, action_name, action_args, action_result
+    role, content, action_name, action_args, action_result, action_success,
+    duration_ms
 ) VALUES (
-    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
 )
 """
 _CREATE_TABLE = """
@@ -50,7 +51,9 @@ CREATE TABLE IF NOT EXISTS ultron_audit_events (
     content TEXT,
     action_name TEXT,
     action_args TEXT,
-    action_result TEXT
+    action_result TEXT,
+    action_success BOOLEAN,
+    duration_ms DOUBLE PRECISION
 )
 """
 _CREATE_INDEX = """
@@ -59,7 +62,7 @@ ON ultron_audit_events (occurred_at)
 """
 _PRUNE = (
     "DELETE FROM ultron_audit_events "
-    "WHERE occurred_at < CURRENT_TIMESTAMP - INTERVAL '90 days'"
+    f"WHERE occurred_at < CURRENT_TIMESTAMP - INTERVAL '{RETENTION_DAYS} days'"
 )
 
 
@@ -105,6 +108,8 @@ class PostgresAuditStore:
         action_name: str | None = None,
         action_args: str | None = None,
         action_result: str | None = None,
+        action_success: bool | None = None,
+        duration_ms: float | None = None,
     ) -> None:
         if event_type not in {"chat", "tool_action", "http_request"}:
             raise ValueError(f"Unsupported audit event type: {event_type}")
@@ -140,6 +145,8 @@ class PostgresAuditStore:
                             _safe_text(action_name, 160),
                             _safe_text(action_args, 500),
                             _safe_text(action_result, 500),
+                            action_success,
+                            duration_ms,
                         ),
                     )
                 connection.commit()
@@ -262,14 +269,42 @@ def record_tool_action(
     tool: str,
     args: Any,
     result: str,
+    *,
+    source: str = "ultron",
+    success: bool | None = None,
+    duration_ms: float | None = None,
 ) -> bool:
     return _record(
         "tool_action",
-        source="ultron",
+        source=source,
         session_id=session_id,
         action_name=tool,
         action_args=json.dumps(args, ensure_ascii=False, default=str),
         action_result=result,
+        action_success=success,
+        duration_ms=duration_ms,
+    )
+
+
+def record_tool_call_event(event: Any) -> None:
+    data = getattr(event, "data", None)
+    if not isinstance(data, dict):
+        return
+    tool = data.get("tool")
+    if not isinstance(tool, str) or not tool:
+        return
+    metadata = data.get("metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    latency = data.get("latency")
+    duration_ms = latency * 1000 if isinstance(latency, (int, float)) else None
+    record_tool_action(
+        str(data.get("agent") or ""),
+        tool,
+        metadata.get("arguments", {}),
+        str(data.get("result") or ""),
+        source="agent_tool",
+        success=data.get("success") if isinstance(data.get("success"), bool) else None,
+        duration_ms=duration_ms,
     )
 
 
@@ -321,7 +356,7 @@ class PostgresAuditMiddleware(BaseHTTPMiddleware):
             return response
         finally:
             route = request.scope.get("route")
-            path = getattr(route, "path", request.url.path)
+            path = getattr(route, "path", None) or "[unmatched-route]"
             await run_in_threadpool(
                 record_http_request,
                 request.method,
