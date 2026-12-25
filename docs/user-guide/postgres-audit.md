@@ -31,7 +31,7 @@ On server startup, Ultron creates these tables if they do not exist:
 Values with names indicating API keys, passwords, tokens, secrets, credentials,
 or private keys are excluded from the PostgreSQL configuration snapshot.
 Provider keys and integration credentials remain in `cloud-keys.env` or the
-credential store. Existing rows from the two session SQLite tables are copied
+credential store. Existing rows from the SQLite session stores are copied
 idempotently, and the original SQLite file is retained.
 
 The browser sends its conversation ID with chat requests. HUD/phone history
