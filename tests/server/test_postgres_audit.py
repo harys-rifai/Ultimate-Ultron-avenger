@@ -70,10 +70,16 @@ def _app():
 
 def test_app_subscribes_and_unsubscribes_agent_tool_audit(monkeypatch):
     events = []
+    initialized = []
     monkeypatch.setattr(
         postgres_audit,
         "record_tool_action",
         lambda *args, **kwargs: events.append((args, kwargs)),
+    )
+    monkeypatch.setattr(
+        postgres_audit,
+        "initialize_postgres_audit_store",
+        lambda: initialized.append(True) or True,
     )
     bus = EventBus()
     engine = MagicMock()
@@ -85,6 +91,7 @@ def test_app_subscribes_and_unsubscribes_agent_tool_audit(monkeypatch):
     config.traces.enabled = False
     config.security.enabled = False
     app = create_app(engine, "test-model", bus=bus, config=config)
+    assert initialized == [True]
     callback = app.state._audit_tool_callback
 
     bus.publish(

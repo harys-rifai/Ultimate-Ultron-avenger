@@ -294,8 +294,8 @@ export function UltronPage() {
   const [local, setLocal] = useState(false); // Gemma, on this phone, is answering
   const closeSetup = () => (localStorage.setItem('ultron.setup', '1'), setSetup(null));
   // A thank-you note each time Ultron starts (a new window); one click closes it.
-  const [support, setSupport] = useState(() => !onPhone() && !sessionStorage.getItem('ultron.support'));
-  const closeSupport = () => (sessionStorage.setItem('ultron.support', '1'), setSupport(false));
+  const [support, setSupport] = useState(false);
+  const closeSupport = () => setSupport(false);
   const [month, setMonth] = useState({ done: 0, days: 0 });
   const [cup, setCup] = useState(0);
   useEffect(() => {
