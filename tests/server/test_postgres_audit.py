@@ -180,8 +180,16 @@ def test_postgres_chat_write_persists_session_and_redacted_question():
 
     assert inserted
     calls = connection.cursor_instance.calls
-    session = next(params for query, params in calls if "ultron_chat_sessions" in query)
-    message = next(params for query, params in calls if "ultron_chat_messages" in query)
+    session = next(
+        params
+        for query, params in calls
+        if "INSERT INTO ultron_chat_sessions" in query
+    )
+    message = next(
+        params
+        for query, params in calls
+        if "INSERT INTO ultron_chat_messages" in query
+    )
     assert session == ("conversation-1", "harys", "chat_api")
     assert message[:3] == ("message-1", "conversation-1", "user")
     assert "hunter2" not in message[3]
