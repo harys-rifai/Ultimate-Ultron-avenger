@@ -14,9 +14,13 @@ from ultron.server.app import create_app
 class _Cursor:
     def __init__(self) -> None:
         self.calls: list[tuple[str, tuple | None]] = []
+        self.rowcount = 1
 
     def execute(self, query: str, params: tuple | None = None) -> None:
         self.calls.append((query, params))
+
+    def fetchall(self):
+        return []
 
     def __enter__(self):
         return self
@@ -153,10 +157,66 @@ def test_postgres_store_initializes_schema_without_waiting_for_first_event():
     queries = [query for query, _params in connection.cursor_instance.calls]
     assert postgres_audit._CREATE_TABLE in queries
     assert postgres_audit._CREATE_INDEX in queries
+    assert postgres_audit._CREATE_CHAT_SESSIONS in queries
+    assert postgres_audit._CREATE_CHAT_MESSAGES in queries
     assert any("INTERVAL '90 days'" in query for query in queries)
     assert postgres_audit._INSERT not in queries
     assert store._schema_ready
     assert connection.commits == 1
+
+
+def test_postgres_chat_write_persists_session_and_redacted_question():
+    connection = _Connection()
+    store = postgres_audit.PostgresAuditStore("postgresql://not-used", "harys")
+    store._connect = lambda: connection
+
+    inserted = store.write_chat_message(
+        message_id="message-1",
+        session_id="conversation-1",
+        role="user",
+        content="My password: hunter2",
+        source="chat_api",
+    )
+
+    assert inserted
+    calls = connection.cursor_instance.calls
+    session = next(params for query, params in calls if "ultron_chat_sessions" in query)
+    message = next(params for query, params in calls if "ultron_chat_messages" in query)
+    assert session == ("conversation-1", "harys", "chat_api")
+    assert message[:3] == ("message-1", "conversation-1", "user")
+    assert "hunter2" not in message[3]
+    assert "[hidden]" in message[3]
+    assert connection.commits == 1
+
+
+def test_record_chat_writes_message_and_audit_event(monkeypatch):
+    store = MagicMock()
+    store.write_chat_message.return_value = True
+    monkeypatch.setattr(postgres_audit, "_get_store", lambda: store)
+
+    assert postgres_audit.record_chat(
+        "user",
+        "hello",
+        source="chat_api",
+        session_id="conversation-1",
+        message_id="message-1",
+    )
+
+    store.write_chat_message.assert_called_once_with(
+        message_id="message-1",
+        session_id="conversation-1",
+        role="user",
+        content="hello",
+        source="chat_api",
+        occurred_at=None,
+    )
+    store.write.assert_called_once_with(
+        "chat",
+        source="chat_api",
+        session_id="conversation-1",
+        role="user",
+        content="hello",
+    )
 
 
 def test_agent_tool_events_capture_name_outcome_and_duration(monkeypatch):
@@ -228,6 +288,7 @@ def test_chat_completion_records_user_and_assistant(monkeypatch):
         "/v1/chat/completions",
         json={
             "model": "test-model",
+            "conversation_id": "conversation-123",
             "messages": [{"role": "user", "content": "hello"}],
         },
     )
@@ -238,6 +299,7 @@ def test_chat_completion_records_user_and_assistant(monkeypatch):
         ("assistant", "Answer from mock"),
     ]
     assert events[0][2]["source"] == "chat_api"
+    assert events[0][2]["session_id"] == "conversation-123"
     assert events[0][2]["session_id"] == events[1][2]["session_id"]
     assert requests[0][0][:3] == ("POST", "/v1/chat/completions", 200)
 
@@ -298,3 +360,37 @@ def test_hud_history_records_redacted_chat_entries(tmp_path, monkeypatch):
         ("assistant", "Hello"),
     ]
     assert all(kwargs["source"] == "pc" for _role, _content, kwargs in events)
+
+
+def test_hud_history_uses_postgres_when_configured(tmp_path, monkeypatch):
+    saved = []
+    monkeypatch.setattr(postgres_audit, "get_chat_history", lambda *_a, **_kw: [])
+    monkeypatch.setattr(
+        postgres_audit,
+        "save_chat_message",
+        lambda *args, **kwargs: saved.append((args, kwargs)) or True,
+    )
+    monkeypatch.setattr(
+        ultron_brain, "_history_file", lambda: tmp_path / "history.jsonl"
+    )
+    app = FastAPI()
+    app.include_router(ultron_brain.ultron_router)
+    client = TestClient(app)
+
+    response = client.post(
+        "/v1/ultron/history",
+        headers={"origin": "http://localhost:5173", "host": "localhost"},
+        json={
+            "entries": [
+                {"id": "p1", "role": "user", "text": "Question", "from": "phone"},
+                {"id": "p2", "role": "ultron", "text": "Answer", "from": "phone"},
+            ]
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"added": 2}
+    assert [args[0] for args, _kwargs in saved] == ["user", "assistant"]
+    assert [kwargs["message_id"] for _args, kwargs in saved] == ["p1", "p2"]
+    assert all(kwargs["session_id"] == "ultron-phone" for _args, kwargs in saved)
+    assert not (tmp_path / "history.jsonl").exists()

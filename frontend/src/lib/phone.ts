@@ -109,7 +109,7 @@ export async function checkLink(): Promise<boolean> {
 }
 
 // ------------------------------------------------------------- shared history
-export type HistoryEntry = { id: string; ts: number; role: 'user' | 'ultron'; text: string; from?: string };
+export type HistoryEntry = { id: string; session_id?: string; ts: number; role: 'user' | 'ultron'; text: string; from?: string };
 
 function readQueue(): HistoryEntry[] {
   try {

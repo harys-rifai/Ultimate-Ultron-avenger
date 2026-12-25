@@ -60,6 +60,47 @@ _CREATE_INDEX = """
 CREATE INDEX IF NOT EXISTS ultron_audit_events_occurred_at_idx
 ON ultron_audit_events (occurred_at)
 """
+_CREATE_CHAT_SESSIONS = """
+CREATE TABLE IF NOT EXISTS ultron_chat_sessions (
+    session_id TEXT PRIMARY KEY,
+    actor TEXT NOT NULL,
+    source TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+)
+"""
+_CREATE_CHAT_MESSAGES = """
+CREATE TABLE IF NOT EXISTS ultron_chat_messages (
+    message_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES ultron_chat_sessions(session_id)
+        ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+    content TEXT NOT NULL,
+    source TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+)
+"""
+_CREATE_CHAT_SESSION_INDEX = """
+CREATE INDEX IF NOT EXISTS ultron_chat_sessions_updated_at_idx
+ON ultron_chat_sessions (updated_at DESC)
+"""
+_CREATE_CHAT_MESSAGE_INDEX = """
+CREATE INDEX IF NOT EXISTS ultron_chat_messages_session_time_idx
+ON ultron_chat_messages (session_id, created_at, message_id)
+"""
+_CREATE_CHAT_MESSAGE_SOURCE_INDEX = """
+CREATE INDEX IF NOT EXISTS ultron_chat_messages_source_time_idx
+ON ultron_chat_messages (source, created_at DESC)
+"""
+_CREATE_SCHEMA = (
+    _CREATE_TABLE,
+    _CREATE_INDEX,
+    _CREATE_CHAT_SESSIONS,
+    _CREATE_CHAT_MESSAGES,
+    _CREATE_CHAT_SESSION_INDEX,
+    _CREATE_CHAT_MESSAGE_INDEX,
+    _CREATE_CHAT_MESSAGE_SOURCE_INDEX,
+)
 _PRUNE = (
     "DELETE FROM ultron_audit_events "
     f"WHERE occurred_at < CURRENT_TIMESTAMP - INTERVAL '{RETENTION_DAYS} days'"
@@ -94,8 +135,15 @@ class PostgresAuditStore:
         self._connection = psycopg2.connect(self._dsn, connect_timeout=2)
         return self._connection
 
+    @staticmethod
+    def _create_schema(cursor, *, prune: bool) -> None:
+        for statement in _CREATE_SCHEMA:
+            cursor.execute(statement)
+        if prune:
+            cursor.execute(_PRUNE)
+
     def initialize(self) -> None:
-        """Create the audit schema before requests arrive."""
+        """Create the audit and chat schemas before requests arrive."""
         with self._lock:
             if self._schema_ready:
                 return
@@ -104,9 +152,7 @@ class PostgresAuditStore:
                 connection = self._connect()
                 now = time.monotonic()
                 with connection.cursor() as cursor:
-                    cursor.execute(_CREATE_TABLE)
-                    cursor.execute(_CREATE_INDEX)
-                    cursor.execute(_PRUNE)
+                    self._create_schema(cursor, prune=True)
                 connection.commit()
                 self._schema_ready = True
                 self._next_prune = now + _PRUNE_INTERVAL_S
@@ -160,9 +206,7 @@ class PostgresAuditStore:
                 now = time.monotonic()
                 with connection.cursor() as cursor:
                     if not self._schema_ready:
-                        cursor.execute(_CREATE_TABLE)
-                        cursor.execute(_CREATE_INDEX)
-                        cursor.execute(_PRUNE)
+                        self._create_schema(cursor, prune=True)
                     elif now >= self._next_prune:
                         cursor.execute(_PRUNE)
 
@@ -208,6 +252,141 @@ class PostgresAuditStore:
                         )
                 self._retry_after = time.monotonic() + _RETRY_DELAY_S
                 raise
+
+    def write_chat_message(
+        self,
+        *,
+        message_id: str,
+        session_id: str,
+        role: str,
+        content: str,
+        source: str,
+        occurred_at: float | None = None,
+    ) -> bool:
+        """Insert one redacted chat message, idempotent by client message ID."""
+        if role not in {"user", "assistant"}:
+            raise ValueError(f"Unsupported chat role: {role}")
+
+        with self._lock:
+            if time.monotonic() < self._retry_after:
+                raise RuntimeError("PostgreSQL chat retry is cooling down.")
+
+            connection = None
+            try:
+                connection = self._connect()
+                now = time.monotonic()
+                with connection.cursor() as cursor:
+                    if not self._schema_ready:
+                        self._create_schema(cursor, prune=True)
+                    cursor.execute(
+                        """
+                        INSERT INTO ultron_chat_sessions
+                            (session_id, actor, source)
+                        VALUES (%s, %s, %s)
+                        ON CONFLICT (session_id) DO UPDATE
+                        SET updated_at = CURRENT_TIMESTAMP
+                        """,
+                        (
+                            _safe_text(session_id, 160),
+                            self._actor,
+                            _safe_text(source, 80),
+                        ),
+                    )
+                    cursor.execute(
+                        """
+                        INSERT INTO ultron_chat_messages
+                            (message_id, session_id, role, content, source, created_at)
+                        VALUES (
+                            %s, %s, %s, %s, %s,
+                            COALESCE(to_timestamp(%s), CURRENT_TIMESTAMP)
+                        )
+                        ON CONFLICT (message_id) DO NOTHING
+                        """,
+                        (
+                            _safe_text(message_id, 160),
+                            _safe_text(session_id, 160),
+                            role,
+                            _safe_text(content, 4000),
+                            _safe_text(source, 80),
+                            occurred_at,
+                        ),
+                    )
+                    inserted = cursor.rowcount > 0
+                connection.commit()
+                self._schema_ready = True
+                if now >= self._next_prune:
+                    self._next_prune = now + _PRUNE_INTERVAL_S
+                self._retry_after = 0.0
+                return inserted
+            except Exception:
+                if connection is not None:
+                    try:
+                        connection.rollback()
+                    except Exception as cleanup_error:
+                        logger.warning(
+                            "PostgreSQL chat rollback failed (%s).",
+                            type(cleanup_error).__name__,
+                        )
+                    try:
+                        self.close()
+                    except Exception as cleanup_error:
+                        logger.warning(
+                            "PostgreSQL chat connection cleanup failed (%s).",
+                            type(cleanup_error).__name__,
+                        )
+                self._retry_after = time.monotonic() + _RETRY_DELAY_S
+                raise
+
+    def list_chat_messages(
+        self,
+        limit: int,
+        *,
+        sources: tuple[str, ...] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return persisted chat entries in chronological order."""
+        safe_limit = max(1, min(int(limit), 500))
+        with self._lock:
+            connection = self._connect()
+            with connection.cursor() as cursor:
+                if not self._schema_ready:
+                    self._create_schema(cursor, prune=False)
+                    connection.commit()
+                    self._schema_ready = True
+                if sources:
+                    cursor.execute(
+                        """
+                        SELECT message_id, session_id,
+                               EXTRACT(EPOCH FROM created_at), role, content, source
+                        FROM ultron_chat_messages
+                        WHERE source = ANY(%s)
+                        ORDER BY created_at DESC, message_id DESC
+                        LIMIT %s
+                        """,
+                        (list(sources), safe_limit),
+                    )
+                else:
+                    cursor.execute(
+                        """
+                        SELECT message_id, session_id,
+                               EXTRACT(EPOCH FROM created_at), role, content, source
+                        FROM ultron_chat_messages
+                        ORDER BY created_at DESC, message_id DESC
+                        LIMIT %s
+                        """,
+                        (safe_limit,),
+                    )
+                rows = cursor.fetchall()
+            return [
+                {
+                    "id": row[0],
+                    "session_id": row[1],
+                    "ts": float(row[2]),
+                    "role": "ultron" if row[3] == "assistant" else "user",
+                    "text": row[4],
+                    "from": row[5],
+                }
+                for row in reversed(rows)
+            ]
 
     def close(self) -> None:
         connection, self._connection = self._connection, None
@@ -301,12 +480,57 @@ def _record(event_type: str, **fields: Any) -> bool:
     return True
 
 
+def save_chat_message(
+    role: str,
+    content: str,
+    *,
+    source: str,
+    session_id: str | None = None,
+    message_id: str | None = None,
+    occurred_at: float | None = None,
+) -> bool | None:
+    """Persist one chat message and its parent session.
+
+    Returns ``None`` when PostgreSQL is not configured, otherwise whether this
+    message ID was newly inserted.
+    """
+    if (
+        role not in {"user", "assistant"}
+        or not isinstance(content, str)
+        or not content.strip()
+    ):
+        return False
+    store = _get_store()
+    if store is None:
+        return None
+    session_id = _safe_text(session_id or uuid.uuid4().hex, 160) or uuid.uuid4().hex
+    message_id = _safe_text(message_id or uuid.uuid4().hex, 160) or uuid.uuid4().hex
+    inserted = store.write_chat_message(
+        message_id=message_id,
+        session_id=session_id,
+        role=role,
+        content=content,
+        source=source,
+        occurred_at=occurred_at,
+    )
+    if inserted:
+        store.write(
+            "chat",
+            source=source,
+            session_id=session_id,
+            role=role,
+            content=content,
+        )
+    return inserted
+
+
 def record_chat(
     role: str,
     content: str,
     *,
     source: str,
     session_id: str | None = None,
+    message_id: str | None = None,
 ) -> bool:
     if (
         role not in {"user", "assistant"}
@@ -314,13 +538,41 @@ def record_chat(
         or not content.strip()
     ):
         return False
-    return _record(
-        "chat",
-        role=role,
-        content=content,
-        source=source,
-        session_id=session_id,
-    )
+    try:
+        return bool(
+            save_chat_message(
+                role,
+                content,
+                source=source,
+                session_id=session_id,
+                message_id=message_id,
+            )
+        )
+    except Exception as exc:
+        detail = (
+            "PostgreSQL audit driver is unavailable; install the postgres-audit extra."
+            if isinstance(exc, ModuleNotFoundError)
+            else "PostgreSQL chat write failed (%s); messages may be missing."
+        )
+        if "%s" in detail:
+            _warn_limited(
+                f"postgres-chat-{type(exc).__name__}", detail, type(exc).__name__
+            )
+        else:
+            _warn_limited("postgres-driver", detail)
+        return False
+
+
+def get_chat_history(
+    limit: int,
+    *,
+    sources: tuple[str, ...] | None = None,
+) -> list[dict[str, Any]] | None:
+    """Load chat history, or return ``None`` when PostgreSQL isn't configured."""
+    store = _get_store()
+    if store is None:
+        return None
+    return store.list_chat_messages(limit, sources=sources)
 
 
 def record_tool_action(

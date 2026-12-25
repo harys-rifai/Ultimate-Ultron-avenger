@@ -227,7 +227,9 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
         ),
         "",
     )
-    audit_session_id = uuid.uuid4().hex
+    audit_session_id = (
+        str(request_body.conversation_id or "").strip()[:160] or uuid.uuid4().hex
+    )
     audit_source = source_for_request(request)
     if audit_user_text:
         await asyncio.to_thread(

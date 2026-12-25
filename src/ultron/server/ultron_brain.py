@@ -3304,7 +3304,21 @@ def _history_tail(limit: int) -> list[dict[str, Any]]:
 def ultron_history(request: Request, limit: int = 60) -> dict[str, Any]:
     """The chat both the PC and the phone see (newest last)."""
     _check(request)
-    return {"entries": _history_tail(max(1, min(limit, 500)))}
+    safe_limit = max(1, min(limit, 500))
+    from ultron.server.postgres_audit import get_chat_history
+
+    try:
+        entries = get_chat_history(safe_limit, sources=("phone", "pc"))
+    except Exception as exc:
+        logger.warning(
+            "PostgreSQL chat history read failed (%s).", type(exc).__name__
+        )
+        raise HTTPException(
+            status_code=503, detail="PostgreSQL chat history is unavailable."
+        ) from exc
+    if entries is not None:
+        return {"entries": entries}
+    return {"entries": _history_tail(safe_limit)}
 
 
 @ultron_router.post("/v1/ultron/history")
@@ -3312,7 +3326,27 @@ def ultron_history_add(request: Request, body: dict[str, Any]) -> dict[str, int]
     """Append chat lines (the PC after each reply, the phone when it reconnects).
     Each line has a client-made id, so a retried upload is not stored twice."""
     _check(request, json_body=True)
-    seen = {e.get("id") for e in _history_tail(2000)}
+    from ultron.server.postgres_audit import (
+        get_chat_history,
+        record_chat,
+        save_chat_message,
+    )
+
+    try:
+        stored_entries = get_chat_history(2000, sources=("phone", "pc"))
+    except Exception as exc:
+        logger.warning(
+            "PostgreSQL chat history read failed (%s).", type(exc).__name__
+        )
+        raise HTTPException(
+            status_code=503, detail="PostgreSQL chat history is unavailable."
+        ) from exc
+    postgres_enabled = stored_entries is not None
+    seen = (
+        {entry.get("id") for entry in stored_entries}
+        if postgres_enabled
+        else {entry.get("id") for entry in _history_tail(2000)}
+    )
     added = []
     for e in (body.get("entries") or [])[:200]:
         if not isinstance(e, dict) or e.get("role") not in ("user", "ultron"):
@@ -3328,21 +3362,50 @@ def ultron_history_add(request: Request, body: dict[str, Any]) -> dict[str, int]
                 "role": e["role"],
                 "text": text[:4000],
                 "from": "phone" if e.get("from") == "phone" else "pc",
+                "session_id": str(e.get("session_id") or "")[:160],
             }
         )
     if added:
+        if postgres_enabled:
+            written = 0
+            for entry in added:
+                try:
+                    inserted = save_chat_message(
+                        "assistant" if entry["role"] == "ultron" else "user",
+                        entry["text"],
+                        source=entry["from"],
+                        session_id=entry["session_id"] or f"ultron-{entry['from']}",
+                        message_id=entry["id"],
+                        occurred_at=entry["ts"],
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "PostgreSQL chat message write failed (%s).",
+                        type(exc).__name__,
+                    )
+                    raise HTTPException(
+                        status_code=503,
+                        detail="PostgreSQL chat history is unavailable.",
+                    ) from exc
+                if inserted is None:
+                    raise HTTPException(
+                        status_code=503,
+                        detail="PostgreSQL chat history is unavailable.",
+                    )
+                written += int(inserted)
+            return {"added": written}
+
         path = _history_file()
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as f:
             f.writelines(json.dumps(a, ensure_ascii=False) + "\n" for a in added)
-        from ultron.server.postgres_audit import record_chat
-
         for entry in added:
             record_chat(
                 "assistant" if entry["role"] == "ultron" else "user",
                 entry["text"],
                 source=entry["from"],
-                session_id=entry["id"],
+                session_id=entry["session_id"] or f"ultron-{entry['from']}",
+                message_id=entry["id"],
             )
     return {"added": len(added)}
 

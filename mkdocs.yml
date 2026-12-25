@@ -191,7 +191,7 @@ nav:
       - Tools: user-guide/tools.md
       - Memory: user-guide/memory.md
       - External MCP Servers: user-guide/mcp-external-servers.md
-      - PostgreSQL Audit Trail: user-guide/postgres-audit.md
+      - PostgreSQL Chat & Audit Storage: user-guide/postgres-audit.md
       - Scheduler: user-guide/scheduler.md
       - Telemetry: user-guide/telemetry.md
       - Evaluations: user-guide/evaluations.md
