@@ -163,6 +163,9 @@ def test_postgres_store_initializes_schema_without_waiting_for_first_event():
     assert postgres_audit._CREATE_CHAT_SESSIONS in queries
     assert postgres_audit._CREATE_CHAT_MESSAGES in queries
     assert postgres_audit._CREATE_SERVER_CONFIG in queries
+    assert postgres_audit._CREATE_CHANNEL_SESSIONS in queries
+    assert postgres_audit._CREATE_SESSIONS in queries
+    assert postgres_audit._CREATE_SESSION_MESSAGES in queries
     assert any("INTERVAL '90 days'" in query for query in queries)
     assert postgres_audit._INSERT not in queries
     assert store._schema_ready

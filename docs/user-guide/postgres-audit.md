@@ -23,11 +23,16 @@ On server startup, Ultron creates these tables if they do not exist:
   JSONB. On first startup, local `config.toml` values seed this row; thereafter
   PostgreSQL values override matching local settings in the server. Analytics
   preference changes are written to PostgreSQL as well.
+- `ultron_channel_sessions`: channel conversation history, notification
+  preferences, and pending responses.
+- `ultron_sessions` and `ultron_session_messages`: cross-channel user sessions
+  and their message history.
 
 Values with names indicating API keys, passwords, tokens, secrets, credentials,
 or private keys are excluded from the PostgreSQL configuration snapshot.
 Provider keys and integration credentials remain in `cloud-keys.env` or the
-credential store.
+credential store. Existing rows from the two session SQLite tables are copied
+idempotently, and the original SQLite file is retained.
 
 The browser sends its conversation ID with chat requests. HUD/phone history
 uses the provided session ID, or a source-specific session when none is sent.

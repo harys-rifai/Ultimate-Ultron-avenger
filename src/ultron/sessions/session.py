@@ -96,15 +96,16 @@ class SessionStore:
 
     def __init__(
         self,
-        db_path: Union[str, Path] = DEFAULT_CONFIG_DIR / "sessions.db",
+        db_path: Optional[Union[str, Path]] = None,
         *,
         max_age_hours: float = 24.0,
         consolidation_threshold: int = 100,
     ) -> None:
-        self._db_path = Path(db_path)
+        default_path = db_path is None
+        self._db_path = Path(db_path or DEFAULT_CONFIG_DIR / "sessions.db")
         self._max_age_hours = max_age_hours
         self._consolidation_threshold = consolidation_threshold
-        self._postgres = not str(db_path) and bool(
+        self._postgres = default_path and bool(
             os.environ.get("POSTGRES_CONNECTION_STRING", "").strip()
         )
         if self._postgres:

@@ -2,13 +2,32 @@
 
 from __future__ import annotations
 
+import sqlite3
 import time
 
+from ultron.sessions import session as session_module
 from ultron.sessions.session import (
     Session,
     SessionIdentity,
     SessionStore,
 )
+
+
+class _PostgresConnection:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, tuple]] = []
+        self.commits = 0
+        self.closed = False
+
+    def execute(self, query: str, params=()):
+        self.calls.append((query, tuple(params)))
+        return None
+
+    def commit(self) -> None:
+        self.commits += 1
+
+    def close(self) -> None:
+        self.closed = True
 
 
 class TestSession:
@@ -127,3 +146,81 @@ class TestSessionStore:
         assert reloaded.messages[0].channel == "telegram"
         assert reloaded.messages[1].channel == "discord"
         store.close()
+
+    def test_postgres_mode_imports_legacy_sessions_and_messages(
+        self, tmp_path, monkeypatch
+    ):
+        legacy_path = tmp_path / "sessions.db"
+        legacy = sqlite3.connect(legacy_path)
+        legacy.executescript(
+            """
+            CREATE TABLE sessions (
+                session_id TEXT PRIMARY KEY, user_id TEXT, display_name TEXT,
+                channel_ids TEXT, created_at REAL, last_activity REAL,
+                metadata TEXT
+            );
+            CREATE TABLE session_messages (
+                id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT,
+                channel TEXT, timestamp REAL, metadata TEXT
+            );
+            INSERT INTO sessions VALUES
+                ('legacy-session', 'legacy-user', 'Legacy', '{}', 100, 200, '{}');
+            INSERT INTO session_messages VALUES
+                (7, 'legacy-session', 'user', 'hello', 'telegram', 150, '{}');
+            """
+        )
+        legacy.commit()
+        legacy.close()
+        connection = _PostgresConnection()
+        monkeypatch.setattr(session_module, "DEFAULT_CONFIG_DIR", tmp_path)
+        monkeypatch.setattr(
+            session_module,
+            "_PostgresCompatConnection",
+            lambda _dsn: connection,
+        )
+        monkeypatch.setenv("POSTGRES_CONNECTION_STRING", "postgresql://configured")
+
+        store = SessionStore()
+
+        statements = [query for query, _params in connection.calls]
+        session_insert = next(
+            (query, params)
+            for query, params in connection.calls
+            if "INSERT INTO ultron_sessions" in query
+        )
+        message_insert = next(
+            (query, params)
+            for query, params in connection.calls
+            if "INSERT INTO ultron_session_messages" in query
+        )
+        assert "ON CONFLICT (session_id) DO NOTHING" in session_insert[0]
+        assert session_insert[1] == (
+            "legacy-session",
+            "legacy-user",
+            "Legacy",
+            "{}",
+            100.0,
+            200.0,
+            "{}",
+        )
+        assert "ON CONFLICT (legacy_message_id) DO NOTHING" in message_insert[0]
+        assert message_insert[1] == (
+            7,
+            "legacy-session",
+            "user",
+            "hello",
+            "telegram",
+            150.0,
+            "{}",
+        )
+        assert any(
+            "CREATE TABLE IF NOT EXISTS ultron_sessions" in query
+            for query in statements
+        )
+        check = sqlite3.connect(legacy_path)
+        try:
+            assert check.execute("SELECT count(*) FROM sessions").fetchone()[0] == 1
+        finally:
+            check.close()
+        store.close()
+        assert connection.closed

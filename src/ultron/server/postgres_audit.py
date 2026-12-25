@@ -1,4 +1,4 @@
-"""Opt-in PostgreSQL audit trail for Ultron chat, actions, and API requests."""
+"""PostgreSQL storage for server config, sessions, chat, actions, and API requests."""
 
 from __future__ import annotations
 
