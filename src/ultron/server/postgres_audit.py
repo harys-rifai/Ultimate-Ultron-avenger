@@ -1,0 +1,330 @@
+"""Opt-in PostgreSQL audit trail for Ultron chat, actions, and API requests."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import threading
+import time
+import uuid
+from typing import Any
+
+from starlette.concurrency import run_in_threadpool
+from starlette.middleware.base import BaseHTTPMiddleware
+
+from ultron.server.ultron_safety import redact
+
+logger = logging.getLogger(__name__)
+
+RETENTION_DAYS = 90
+_PRUNE_INTERVAL_S = 24 * 60 * 60
+_RETRY_DELAY_S = 10
+_WARNING_INTERVAL_S = 60
+_URL_CREDENTIALS = re.compile(
+    r"(?i)\b((?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis)://)"
+    r"[^/@\s]+:[^/@\s]+@"
+)
+
+_INSERT = """
+INSERT INTO ultron_audit_events (
+    event_type, actor, source, session_id, method, path, status_code,
+    role, content, action_name, action_args, action_result
+) VALUES (
+    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+)
+"""
+_CREATE_TABLE = """
+CREATE TABLE IF NOT EXISTS ultron_audit_events (
+    event_id BIGSERIAL PRIMARY KEY,
+    occurred_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    event_type TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    source TEXT NOT NULL,
+    session_id TEXT,
+    method TEXT,
+    path TEXT,
+    status_code INTEGER,
+    role TEXT,
+    content TEXT,
+    action_name TEXT,
+    action_args TEXT,
+    action_result TEXT
+)
+"""
+_CREATE_INDEX = """
+CREATE INDEX IF NOT EXISTS ultron_audit_events_occurred_at_idx
+ON ultron_audit_events (occurred_at)
+"""
+_PRUNE = (
+    "DELETE FROM ultron_audit_events "
+    "WHERE occurred_at < CURRENT_TIMESTAMP - INTERVAL '90 days'"
+)
+
+
+def _safe_text(value: Any, limit: int) -> str | None:
+    if value is None:
+        return None
+    text = redact(str(value))
+    text = _URL_CREDENTIALS.sub(r"\1[hidden]@", text)
+    return text[:limit]
+
+
+class PostgresAuditStore:
+    """Serialize writes through one connection and retain events for 90 days."""
+
+    def __init__(self, dsn: str, actor: str) -> None:
+        self._dsn = dsn
+        self._actor = _safe_text(actor.strip() or "local-user", 100) or "local-user"
+        self._connection = None
+        self._lock = threading.Lock()
+        self._schema_ready = False
+        self._next_prune = 0.0
+        self._retry_after = 0.0
+
+    def _connect(self):
+        if self._connection is not None and not self._connection.closed:
+            return self._connection
+        try:
+            import psycopg2
+        except ImportError as exc:
+            raise RuntimeError(
+                "Install PostgreSQL audit support with "
+                "`uv sync --extra postgres-audit`."
+            ) from exc
+        self._connection = psycopg2.connect(self._dsn, connect_timeout=2)
+        return self._connection
+
+    def write(
+        self,
+        event_type: str,
+        *,
+        source: str,
+        session_id: str | None = None,
+        method: str | None = None,
+        path: str | None = None,
+        status_code: int | None = None,
+        role: str | None = None,
+        content: str | None = None,
+        action_name: str | None = None,
+        action_args: str | None = None,
+        action_result: str | None = None,
+    ) -> None:
+        if event_type not in {"chat", "tool_action", "http_request"}:
+            raise ValueError(f"Unsupported audit event type: {event_type}")
+
+        with self._lock:
+            if time.monotonic() < self._retry_after:
+                raise RuntimeError("PostgreSQL audit retry is cooling down.")
+
+            connection = self._connect()
+            now = time.monotonic()
+            try:
+                with connection.cursor() as cursor:
+                    if not self._schema_ready:
+                        cursor.execute(_CREATE_TABLE)
+                        cursor.execute(_CREATE_INDEX)
+                        cursor.execute(_PRUNE)
+                    elif now >= self._next_prune:
+                        cursor.execute(_PRUNE)
+
+                    cursor.execute(
+                        _INSERT,
+                        (
+                            event_type,
+                            self._actor,
+                            _safe_text(source, 80),
+                            _safe_text(session_id, 160),
+                            _safe_text(method, 12),
+                            _safe_text(path, 512),
+                            status_code,
+                            _safe_text(role, 32),
+                            _safe_text(content, 4000),
+                            _safe_text(action_name, 160),
+                            _safe_text(action_args, 500),
+                            _safe_text(action_result, 500),
+                        ),
+                    )
+                connection.commit()
+                self._schema_ready = True
+                if now >= self._next_prune:
+                    self._next_prune = now + _PRUNE_INTERVAL_S
+                self._retry_after = 0.0
+            except Exception:
+                try:
+                    connection.rollback()
+                finally:
+                    self.close()
+                    self._retry_after = time.monotonic() + _RETRY_DELAY_S
+                raise
+
+    def close(self) -> None:
+        connection, self._connection = self._connection, None
+        if connection is not None and not connection.closed:
+            connection.close()
+
+
+_store_lock = threading.Lock()
+_store: PostgresAuditStore | None = None
+_store_signature: tuple[str, str] | None = None
+_warning_times: dict[str, float] = {}
+
+
+def _warn_limited(key: str, message: str, *args: Any) -> None:
+    now = time.monotonic()
+    with _store_lock:
+        last = _warning_times.get(key, 0.0)
+        if now - last < _WARNING_INTERVAL_S:
+            return
+        _warning_times[key] = now
+    logger.warning(message, *args)
+
+
+def _get_store() -> PostgresAuditStore | None:
+    global _store, _store_signature
+
+    dsn = os.environ.get("POSTGRES_CONNECTION_STRING", "").strip()
+    if not dsn:
+        return None
+    if "REPLACE_WITH_NEW_PASSWORD" in dsn:
+        _warn_limited(
+            "postgres-placeholder",
+            "PostgreSQL audit logging is disabled until "
+            "POSTGRES_CONNECTION_STRING has a real password.",
+        )
+        return None
+
+    actor = os.environ.get("ULTRON_AUDIT_USER", "").strip() or "local-user"
+    signature = (dsn, actor)
+    with _store_lock:
+        if _store_signature != signature:
+            if _store is not None:
+                _store.close()
+            _store = PostgresAuditStore(dsn, actor)
+            _store_signature = signature
+        return _store
+
+
+def _record(event_type: str, **fields: Any) -> bool:
+    store = _get_store()
+    if store is None:
+        return False
+    try:
+        store.write(event_type, **fields)
+    except Exception as exc:
+        detail = (
+            "PostgreSQL audit driver is unavailable; install the "
+            "postgres-audit extra."
+            if isinstance(exc, ModuleNotFoundError)
+            else "PostgreSQL audit write failed (%s); events may be missing."
+        )
+        if "%s" in detail:
+            _warn_limited(f"postgres-write-{type(exc).__name__}", detail, type(exc).__name__)
+        else:
+            _warn_limited("postgres-driver", detail)
+        return False
+    return True
+
+
+def record_chat(
+    role: str,
+    content: str,
+    *,
+    source: str,
+    session_id: str | None = None,
+) -> bool:
+    if role not in {"user", "assistant"} or not content.strip():
+        return False
+    return _record(
+        "chat",
+        role=role,
+        content=content,
+        source=source,
+        session_id=session_id,
+    )
+
+
+def record_tool_action(
+    session_id: str,
+    tool: str,
+    args: Any,
+    result: str,
+) -> bool:
+    return _record(
+        "tool_action",
+        source="ultron",
+        session_id=session_id,
+        action_name=tool,
+        action_args=json.dumps(args, ensure_ascii=False, default=str),
+        action_result=result,
+    )
+
+
+def record_http_request(
+    method: str,
+    path: str,
+    status_code: int,
+    *,
+    source: str,
+    session_id: str,
+) -> bool:
+    return _record(
+        "http_request",
+        source=source,
+        session_id=session_id,
+        method=method,
+        path=path,
+        status_code=status_code,
+    )
+
+
+def source_for_request(request: Any) -> str:
+    path = request.url.path
+    if "x-ultron-phone" in request.headers:
+        return "phone"
+    if path.startswith("/v1/ultron/reply"):
+        return "voice_hud"
+    if path == "/v1/ultron/history":
+        return "chat_history"
+    if path == "/v1/chat/completions":
+        return "chat_api"
+    return "api"
+
+
+class PostgresAuditMiddleware(BaseHTTPMiddleware):
+    """Record API request metadata without reading headers, query, or bodies."""
+
+    async def dispatch(self, request, call_next):
+        if (
+            request.method not in {"GET", "POST"}
+            or not request.url.path.startswith("/v1/")
+        ):
+            return await call_next(request)
+
+        session_id = uuid.uuid4().hex
+        status_code = 500
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+            return response
+        finally:
+            route = request.scope.get("route")
+            path = getattr(route, "path", request.url.path)
+            await run_in_threadpool(
+                record_http_request,
+                request.method,
+                path,
+                status_code,
+                source=source_for_request(request),
+                session_id=session_id,
+            )
+
+
+def close_postgres_audit_store() -> None:
+    global _store, _store_signature
+    with _store_lock:
+        if _store is not None:
+            _store.close()
+        _store = None
+        _store_signature = None

@@ -343,6 +343,9 @@ def log_action(channel: str, tool: str, args: Any, result: str) -> None:
         con.execute(
             "DELETE FROM actions WHERE rowid <= (SELECT MAX(rowid) - 5000 FROM actions)"
         )
+    from ultron.server.postgres_audit import record_tool_action
+
+    record_tool_action(channel, tool, args, result)
 
 
 def recent_actions(limit: int = 100) -> list[dict[str, Any]]:

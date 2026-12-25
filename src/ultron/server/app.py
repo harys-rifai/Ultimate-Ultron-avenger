@@ -422,6 +422,10 @@ def create_app(
             except Exception:
                 logger.debug("Memory backend shutdown failed", exc_info=True)
 
+        from ultron.server.postgres_audit import close_postgres_audit_store
+
+        close_postgres_audit_store()
+
     # Wire up trace store if traces are enabled.
     #
     # We deliberately do NOT subscribe the trace store to the bus. The chat
@@ -524,6 +528,10 @@ def create_app(
     from ultron import phone_link
 
     app.add_middleware(phone_link.guard_middleware)
+
+    from ultron.server.postgres_audit import PostgresAuditMiddleware
+
+    app.add_middleware(PostgresAuditMiddleware)
 
     # Register CORS last so it is the outermost middleware. In addition to
     # handling preflights, this ensures browser clients can read 401 responses

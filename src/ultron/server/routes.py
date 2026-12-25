@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import threading
 import uuid
@@ -29,6 +30,7 @@ from ultron.server.models import (
     StreamChoice,
     UsageInfo,
 )
+from ultron.server.postgres_audit import record_chat, source_for_request
 
 router = APIRouter()
 
@@ -155,12 +157,83 @@ def _ensure_identity_prompt(messages: list[Message], app_config) -> list[Message
     return [combined_system, *non_system_messages]
 
 
+def _audit_stream_response(response, *, source: str, session_id: str):
+    """Record completed text from an OpenAI-compatible SSE response."""
+    iterator = response.body_iterator
+
+    async def body():
+        buffer = ""
+        assistant_parts: list[str] = []
+        completed = False
+
+        def capture(line: str) -> None:
+            if not line.startswith("data: "):
+                return
+            payload = line[6:].strip()
+            if not payload or payload == "[DONE]":
+                return
+            try:
+                chunk = json.loads(payload)
+            except json.JSONDecodeError:
+                return
+            for choice in chunk.get("choices", []):
+                delta = choice.get("delta", {})
+                content = delta.get("content") if isinstance(delta, dict) else None
+                if isinstance(content, str):
+                    assistant_parts.append(content)
+
+        try:
+            async for chunk in iterator:
+                text = chunk.decode("utf-8", errors="replace") if isinstance(
+                    chunk, bytes
+                ) else str(chunk)
+                buffer += text
+                while "\n" in buffer:
+                    line, buffer = buffer.split("\n", 1)
+                    capture(line.rstrip("\r"))
+                yield chunk
+            if buffer:
+                capture(buffer.rstrip("\r"))
+            completed = True
+        finally:
+            assistant_text = "".join(assistant_parts)
+            if completed and assistant_text:
+                await asyncio.to_thread(
+                    record_chat,
+                    "assistant",
+                    assistant_text,
+                    source=source,
+                    session_id=session_id,
+                )
+
+    response.body_iterator = body()
+    return response
+
+
 @router.post("/v1/chat/completions")
 async def chat_completions(request_body: ChatCompletionRequest, request: Request):
     """Handle chat completion requests (streaming and non-streaming)."""
     engine = request.app.state.engine
     agent = getattr(request.app.state, "agent", None)
     model = request_body.model
+    audit_user_text = next(
+        (
+            str(message.content)
+            for message in reversed(request_body.messages)
+            if message.role == "user" and message.content
+        ),
+        "",
+    )
+    audit_session_id = uuid.uuid4().hex
+    audit_source = source_for_request(request)
+    if audit_user_text:
+        await asyncio.to_thread(
+            record_chat,
+            "user",
+            audit_user_text,
+            source=audit_source,
+            session_id=audit_session_id,
+        )
     use_server_agent = (
         agent is not None
         and not request_body.tools
@@ -288,7 +361,7 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
         # to the desktop UI and other stream:true clients (#735). Fall back to
         # direct token streaming when no tool-bearing agent is configured.
         if request_body.tools:
-            return await _handle_stream_tools(
+            response = await _handle_stream_tools(
                 engine,
                 model,
                 request_body,
@@ -297,8 +370,11 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                 bus=getattr(request.app.state, "bus", None),
                 memory_service=getattr(request.app.state, "memory_service", None),
             )
+            return _audit_stream_response(
+                response, source=audit_source, session_id=audit_session_id
+            )
         if use_server_agent:
-            return await _handle_agent_stream(
+            response = await _handle_agent_stream(
                 agent,
                 model,
                 request_body,
@@ -307,7 +383,10 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                 bus=getattr(request.app.state, "bus", None),
                 memory_service=getattr(request.app.state, "memory_service", None),
             )
-        return await _handle_stream(
+            return _audit_stream_response(
+                response, source=audit_source, session_id=audit_session_id
+            )
+        response = await _handle_stream(
             engine,
             model,
             request_body,
@@ -316,6 +395,9 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
             app_config=config,
             bus=getattr(request.app.state, "bus", None),
             memory_service=getattr(request.app.state, "memory_service", None),
+        )
+        return _audit_stream_response(
+            response, source=audit_source, session_id=audit_session_id
         )
 
     # Non-streaming: use agent if available, otherwise direct engine call.
@@ -368,6 +450,15 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
         bus=getattr(request.app.state, "bus", None),
         source="server.chat",
     )
+    assistant_text = _response_content(response)
+    if assistant_text:
+        await asyncio.to_thread(
+            record_chat,
+            "assistant",
+            assistant_text,
+            source=audit_source,
+            session_id=audit_session_id,
+        )
     return response
 
 

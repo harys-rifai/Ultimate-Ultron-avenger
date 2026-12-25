@@ -3335,6 +3335,15 @@ def ultron_history_add(request: Request, body: dict[str, Any]) -> dict[str, int]
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as f:
             f.writelines(json.dumps(a, ensure_ascii=False) + "\n" for a in added)
+        from ultron.server.postgres_audit import record_chat
+
+        for entry in added:
+            record_chat(
+                "assistant" if entry["role"] == "ultron" else "user",
+                entry["text"],
+                source=entry["from"],
+                session_id=entry["id"],
+            )
     return {"added": len(added)}
 
 
