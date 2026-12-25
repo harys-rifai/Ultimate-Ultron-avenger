@@ -7,6 +7,7 @@ found in the TOML file.
 
 from __future__ import annotations
 
+import copy
 import functools
 import os
 import platform
@@ -2079,6 +2080,61 @@ def _parse_mining_section(data: dict) -> Optional["MiningConfig"]:
     )
 
 
+def apply_config_overrides(cfg: "UltronConfig", data: Dict[str, Any]) -> None:
+    """Apply TOML-shaped settings to an already initialized config object."""
+    data = copy.deepcopy(data)
+    _migrate_toml_data(data, cfg)
+    top_sections = (
+        "engine",
+        "intelligence",
+        "deep_research",
+        "learning",
+        "agent",
+        "server",
+        "telemetry",
+        "analytics",
+        "traces",
+        "security",
+        "channel",
+        "tools",
+        "sandbox",
+        "scheduler",
+        "workflow",
+        "sessions",
+        "a2a",
+        "operators",
+        "speech",
+        "optimize",
+        "agent_manager",
+        "digest",
+        "proactive",
+        "memory_files",
+        "system_prompt",
+        "compression",
+        "skills",
+    )
+    for section_name in top_sections:
+        if section_name in data:
+            _apply_toml_section(getattr(cfg, section_name), data[section_name])
+
+    if "memory" in data:
+        _apply_toml_section(cfg.tools.storage, data["memory"])
+
+    for key in ("installed_at", "installer_version"):
+        if key in data:
+            setattr(cfg, key, data[key])
+
+    security_data = data.get("security", {})
+    user_security_keys = set(security_data)
+    if isinstance(security_data.get("capabilities"), dict):
+        user_security_keys.discard("capabilities")
+        user_security_keys.update(
+            f"capabilities.{key}" for key in security_data["capabilities"]
+        )
+    apply_security_profile(cfg.security, cfg.server, overrides=user_security_keys)
+    cfg.mining = _parse_mining_section(data)
+
+
 @functools.lru_cache(maxsize=1)
 def load_config(path: Optional[Path] = None) -> UltronConfig:
     """Detect hardware, build defaults, overlay TOML overrides.
@@ -2105,69 +2161,7 @@ def load_config(path: Optional[Path] = None) -> UltronConfig:
     if config_path.exists():
         with open(config_path, "rb") as fh:
             data = tomllib.load(fh)
-
-        # Run backward-compat migrations before applying
-        _migrate_toml_data(data, cfg)
-
-        # All top-level sections — recursive _apply_toml_section handles
-        # nested sub-configs (engine.ollama, learning.routing, channel.*, etc.)
-        top_sections = (
-            "engine",
-            "intelligence",
-            "deep_research",
-            "learning",
-            "agent",
-            "server",
-            "telemetry",
-            "analytics",
-            "traces",
-            "security",
-            "channel",
-            "tools",
-            "sandbox",
-            "scheduler",
-            "workflow",
-            "sessions",
-            "a2a",
-            "operators",
-            "speech",
-            "optimize",
-            "agent_manager",
-            "digest",
-            "proactive",
-            "memory_files",
-            "system_prompt",
-            "compression",
-            "skills",
-        )
-        for section_name in top_sections:
-            if section_name in data:
-                _apply_toml_section(
-                    getattr(cfg, section_name),
-                    data[section_name],
-                )
-
-        # Memory: accept [memory] (old) → maps to tools.storage
-        if "memory" in data:
-            _apply_toml_section(cfg.tools.storage, data["memory"])
-
-        # Top-level install provenance (installed_at, installer_version)
-        for key in ("installed_at", "installer_version"):
-            if key in data:
-                setattr(cfg, key, data[key])
-
-        # Expand security profile (user TOML overrides take precedence)
-        _security_data = data.get("security", {})
-        _user_security_keys = set(_security_data)
-        if isinstance(_security_data.get("capabilities"), dict):
-            _user_security_keys.discard("capabilities")
-            _user_security_keys.update(
-                f"capabilities.{key}" for key in _security_data["capabilities"]
-            )
-        apply_security_profile(cfg.security, cfg.server, overrides=_user_security_keys)
-
-        # Mining: dedicated parser for tagged-union submit_target
-        cfg.mining = _parse_mining_section(data)
+        apply_config_overrides(cfg, data)
 
     # Apply profile even without a config file (in case defaults set one)
     if not config_path.exists() and cfg.security.profile:

@@ -22,6 +22,9 @@ class _Cursor:
     def fetchall(self):
         return []
 
+    def fetchone(self):
+        return None
+
     def __enter__(self):
         return self
 
@@ -159,9 +162,28 @@ def test_postgres_store_initializes_schema_without_waiting_for_first_event():
     assert postgres_audit._CREATE_INDEX in queries
     assert postgres_audit._CREATE_CHAT_SESSIONS in queries
     assert postgres_audit._CREATE_CHAT_MESSAGES in queries
+    assert postgres_audit._CREATE_SERVER_CONFIG in queries
     assert any("INTERVAL '90 days'" in query for query in queries)
     assert postgres_audit._INSERT not in queries
     assert store._schema_ready
+    assert connection.commits == 1
+
+
+def test_postgres_store_persists_server_config_as_jsonb():
+    connection = _Connection()
+    store = postgres_audit.PostgresAuditStore("postgresql://not-used", "harys")
+    store._connect = lambda: connection
+
+    store.save_server_config({"analytics": {"enabled": False}}, only_if_absent=True)
+
+    query, params = next(
+        (query, params)
+        for query, params in connection.cursor_instance.calls
+        if "INSERT INTO ultron_server_config" in query
+    )
+    assert "ON CONFLICT (config_key) DO NOTHING" in query
+    assert params[0] == "web"
+    assert '"analytics": {"enabled": false}' in params[1]
     assert connection.commits == 1
 
 

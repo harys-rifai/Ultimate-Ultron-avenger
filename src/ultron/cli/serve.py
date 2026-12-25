@@ -256,7 +256,9 @@ def serve(
     # so availability checks and tool instances see the same environment.
     inject_credentials()
 
-    config = load_config()
+    from ultron.server.postgres_config import load_server_config
+
+    config = load_server_config(load_config())
 
     # Resolve host/port from CLI args or config
     bind_host = host or config.server.host

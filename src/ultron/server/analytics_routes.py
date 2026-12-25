@@ -121,11 +121,25 @@ def set_preference(choice: AnalyticsPreference, request: Request) -> AnalyticsId
                 doc.add("analytics", tomlkit.table())
             doc["analytics"]["enabled"] = choice.enabled
             doc["analytics"]["choice_recorded"] = True
+            config_text = tomlkit.dumps(doc)
             with tempfile.NamedTemporaryFile(
                 mode="w", encoding="utf-8", dir=path.parent, delete=False
             ) as handle:
                 temporary = Path(handle.name)
-                handle.write(tomlkit.dumps(doc))
+                handle.write(config_text)
+            try:
+                from ultron.server.postgres_config import save_server_config_toml
+
+                save_server_config_toml(config_text)
+            except Exception as exc:
+                logger.warning(
+                    "Could not save server config to PostgreSQL (%s).",
+                    type(exc).__name__,
+                )
+                raise HTTPException(
+                    status_code=503,
+                    detail="PostgreSQL configuration storage is unavailable.",
+                ) from exc
             temporary.replace(path)
         except (OSError, ValueError, TypeError) as exc:
             logger.warning("Could not save analytics preference: %s", exc)

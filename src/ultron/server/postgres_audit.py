@@ -92,6 +92,13 @@ _CREATE_CHAT_MESSAGE_SOURCE_INDEX = """
 CREATE INDEX IF NOT EXISTS ultron_chat_messages_source_time_idx
 ON ultron_chat_messages (source, created_at DESC)
 """
+_CREATE_SERVER_CONFIG = """
+CREATE TABLE IF NOT EXISTS ultron_server_config (
+    config_key TEXT PRIMARY KEY,
+    config_value JSONB NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+)
+"""
 _CREATE_SCHEMA = (
     _CREATE_TABLE,
     _CREATE_INDEX,
@@ -100,6 +107,7 @@ _CREATE_SCHEMA = (
     _CREATE_CHAT_SESSION_INDEX,
     _CREATE_CHAT_MESSAGE_INDEX,
     _CREATE_CHAT_MESSAGE_SOURCE_INDEX,
+    _CREATE_SERVER_CONFIG,
 )
 _PRUNE = (
     "DELETE FROM ultron_audit_events "
@@ -387,6 +395,67 @@ class PostgresAuditStore:
                 }
                 for row in reversed(rows)
             ]
+
+    def load_server_config(self) -> dict[str, Any] | None:
+        """Return the persisted non-secret server configuration, if present."""
+        with self._lock:
+            connection = self._connect()
+            with connection.cursor() as cursor:
+                if not self._schema_ready:
+                    self._create_schema(cursor, prune=False)
+                    connection.commit()
+                    self._schema_ready = True
+                cursor.execute(
+                    """
+                    SELECT config_value
+                    FROM ultron_server_config
+                    WHERE config_key = %s
+                    """,
+                    ("web",),
+                )
+                row = cursor.fetchone()
+            connection.commit()
+            return row[0] if row else None
+
+    def save_server_config(
+        self, config: dict[str, Any], *, only_if_absent: bool = False
+    ) -> None:
+        """Persist a sanitized server configuration snapshot as JSONB."""
+        conflict = (
+            "ON CONFLICT (config_key) DO NOTHING"
+            if only_if_absent
+            else "ON CONFLICT (config_key) DO UPDATE "
+            "SET config_value = EXCLUDED.config_value, "
+            "updated_at = CURRENT_TIMESTAMP"
+        )
+        with self._lock:
+            connection = None
+            try:
+                connection = self._connect()
+                with connection.cursor() as cursor:
+                    if not self._schema_ready:
+                        self._create_schema(cursor, prune=False)
+                    cursor.execute(
+                        f"""
+                        INSERT INTO ultron_server_config
+                            (config_key, config_value)
+                        VALUES (%s, %s::jsonb)
+                        {conflict}
+                        """,
+                        ("web", json.dumps(config, ensure_ascii=False, default=str)),
+                    )
+                connection.commit()
+                self._schema_ready = True
+            except Exception:
+                if connection is not None:
+                    try:
+                        connection.rollback()
+                    except Exception as cleanup_error:
+                        logger.warning(
+                            "PostgreSQL config rollback failed (%s).",
+                            type(cleanup_error).__name__,
+                        )
+                raise
 
     def close(self) -> None:
         connection, self._connection = self._connection, None
