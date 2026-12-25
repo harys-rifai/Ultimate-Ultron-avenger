@@ -99,6 +99,22 @@ CREATE TABLE IF NOT EXISTS ultron_server_config (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 )
 """
+_CREATE_CHANNEL_SESSIONS = """
+CREATE TABLE IF NOT EXISTS ultron_channel_sessions (
+    sender_id TEXT NOT NULL,
+    channel_type TEXT NOT NULL,
+    conversation_history TEXT NOT NULL DEFAULT '[]',
+    preferred_notification_channel TEXT,
+    pending_response TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (sender_id, channel_type)
+)
+"""
+_CREATE_CHANNEL_SESSIONS_INDEX = """
+CREATE INDEX IF NOT EXISTS ultron_channel_sessions_updated_at_idx
+ON ultron_channel_sessions (updated_at)
+"""
 _CREATE_SCHEMA = (
     _CREATE_TABLE,
     _CREATE_INDEX,
@@ -108,6 +124,8 @@ _CREATE_SCHEMA = (
     _CREATE_CHAT_MESSAGE_INDEX,
     _CREATE_CHAT_MESSAGE_SOURCE_INDEX,
     _CREATE_SERVER_CONFIG,
+    _CREATE_CHANNEL_SESSIONS,
+    _CREATE_CHANNEL_SESSIONS_INDEX,
 )
 _PRUNE = (
     "DELETE FROM ultron_audit_events "

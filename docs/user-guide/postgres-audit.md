@@ -19,6 +19,15 @@ On server startup, Ultron creates these tables if they do not exist:
 - `ultron_chat_messages`: user and assistant messages linked to a session.
   Message IDs make phone history uploads idempotent.
 - `ultron_audit_events`: chat/action/API audit events.
+- `ultron_server_config`: the non-secret web/server configuration snapshot in
+  JSONB. On first startup, local `config.toml` values seed this row; thereafter
+  PostgreSQL values override matching local settings in the server. Analytics
+  preference changes are written to PostgreSQL as well.
+
+Values with names indicating API keys, passwords, tokens, secrets, credentials,
+or private keys are excluded from the PostgreSQL configuration snapshot.
+Provider keys and integration credentials remain in `cloud-keys.env` or the
+credential store.
 
 The browser sends its conversation ID with chat requests. HUD/phone history
 uses the provided session ID, or a source-specific session when none is sent.
