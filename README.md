@@ -80,6 +80,108 @@ or:
 
 ---
 
+## App architecture layout
+
+OpenUltron is a multi-layer assistant spanning a Python backend, a web/HUD frontend, and an Android client, with PostgreSQL as the relational database backend.
+
+```
+ OpenUltron Architecture
+ ┌─────────────────────────────────────────────────────────────┐
+ │  CLIENTS                                                    │
+ │  ┌─────────────┐  ┌─────────────┐  ┌───────────────────┐   │
+ │  │ Desktop HUD │  │ Android App │  │ Terminal / CLI    │   │
+ │  │ (Vite + TS) │  │ (Kotlin/Java)│ │ (ultron CLI)      │   │
+ │  └──────┬──────┘  └──────┬──────┘  └─────────┬─────────┘   │
+ │         │                │                   │              │
+ └─────────┼────────────────┼───────────────────┼──────────────┘
+           │ HTTP/WebSocket │ QR-code link      │ stdio/CLI    │
+           ▼                ▼                   ▼              │
+ ┌─────────────────────────────────────────────────────────────┐
+ │  API LAYER (FastAPI, src/ultron/server)                     │
+ │  ┌─────────────┐  ┌─────────────┐  ┌───────────────────┐   │
+ │  │ REST routes │  │ WebSocket   │  │ Auth middleware   │   │
+ │  │ api_routes  │  │ ws_bridge   │  │ auth_middleware   │   │
+ │  └──────┬──────┘  └──────┬──────┘  └─────────┬─────────┘   │
+ │         │                │                   │              │
+ └─────────┼────────────────┼───────────────────┼──────────────┘
+           │                │                   │              │
+ ┌─────────┴────────────────┴───────────────────┴──────────────┐
+ │  BRAIN / ENGINE LAYER                                       │
+ │  ┌─────────────┐  ┌─────────────┐  ┌───────────────────┐   │
+ │  │ ultron_brain│  │ cloud_router│  │ OmniRoute gateway │   │
+ │  │ (AI orchest │  │ LLM engines │  │ free model router │   │
+ │  │  + memory)  │  │ Ollama/vLLM │  │ (NVIDIA/OpenRouter)│   │
+ │  └──────┬──────┘  └──────┬──────┘  └─────────┬─────────┘   │
+ │         │                │                   │              │
+ └─────────┼────────────────┼───────────────────┼──────────────┘
+           │                │                   │              │
+ ┌─────────────────────────────────────────────────────────────┐
+ │  TOOL LAYER (src/ultron/tools)                              │
+ │  db_query · browser · file_read/write · web_search ·        │
+ │  code_interpreter · knowledge_search · mcp_adapter · …      │
+ └─────────────────────────────────────────────────────────────┘
+           │
+           ▼
+ ┌─────────────────────────────────────────────────────────────┐
+ │  DATABASE LAYER (PostgreSQL, port 5006)                     │
+ │  Host: localhost    Port: 5006                              │
+ │  DB name: ultron_db                                         │
+ │  User: postgres                                             │
+ │  Password: Password09!                                      │
+ │  Connection URL:                                            │
+ │  postgresql://postgres:Password09!@localhost:5006/ultron_db │
+ │                                                             │
+ │  Tool: db_query (src/ultron/tools/db_query.py)              │
+ │  - SQLite (default, in-memory)                              │
+ │  - PostgreSQL via psycopg2 (psycopg2-binary required)       │
+ └─────────────────────────────────────────────────────────────┘
+```
+
+### Layer details
+
+| Layer | Location | Responsibility |
+|-------|----------|----------------|
+| **Clients** | `frontend/src`, `desktop/`, `android/` | User-facing HUD, desktop tray/orb, Android app, terminal CLI |
+| **API Layer** | `src/ultron/server/` | FastAPI server with REST routes, WebSocket bridge, auth middleware, session store |
+| **Brain / Engine** | `src/ultron/engine/`, `src/ultron/ultron_brain.py`, `src/ultron/cloud_router.py` | AI orchestration, LLM engine routing (Ollama, vLLM, cloud), OmniRoute free-model gateway |
+| **Tool Layer** | `src/ultron/tools/` | Executable tools: db_query, browser, file I/O, web search, code interpreter, MCP adapter, etc. |
+| **Database** | PostgreSQL `localhost:5006`, db `ultron_db` | Relational storage accessed via `db_query` tool (`postgresql://postgres:Password09!@localhost:5006/ultron_db`) |
+| **Infrastructure** | `rust/`, `scripts/`, `deploy/`, `configs/` | Native Rust extensions, install scripts, deployment configs, example configs |
+
+### Key files and directories
+
+- `src/ultron/server/app.py` — FastAPI application entry point
+- `src/ultron/server/api_routes.py` — REST API endpoints
+- `src/ultron/server/ws_bridge.py` — WebSocket bridge for real-time HUD communication
+- `src/ultron/server/auth_middleware.py` — Authentication middleware
+- `src/ultron/server/session_store.py` — Session storage
+- `src/ultron/ultron_brain.py` — Assistant brain / AI orchestration
+- `src/ultron/cloud_router.py` — Cloud model routing
+- `src/ultron/tools/db_query.py` — SQLite + PostgreSQL query tool
+- `frontend/src/` — Vite + TypeScript frontend (components, pages, hooks, lib)
+- `desktop/` — Tauri desktop app (tray icon, orb, wake word)
+- `android/` — Android client app
+- `rust/crates/ultron-python` — Native PyO3 Rust extension
+- `configs/` — Example configuration files
+- `deploy/` — Deployment configurations (Render blueprint, etc.)
+- `scripts/install` — Installer scripts
+
+### Database connection
+
+To query PostgreSQL from the `db_query` tool, use:
+
+```
+postgresql://postgres:Password09!@localhost:5006/ultron_db
+```
+
+Install `psycopg2-binary` first (required for PostgreSQL support):
+
+```
+uv pip install psycopg2-binary
+```
+
+---
+
 ## Get it
 
 | 💻 **PC (Windows 10/11)** | 📱 **Phone (Android)** |
