@@ -4,7 +4,7 @@
 
 # Talk to your PC or your phone. It answers. Then it does the work.
 
-### One free, open-source assistant for Windows and Android. Ask it anything out loud, or switch on **Pilot** and it uses the mouse or the touchscreen for you.
+### One free, open-source AI assistant for Windows and Android. Ask it anything out loud, or switch on **Pilot** and it uses the mouse or the touchscreen for you.
 
 > 🎉 **New: Ultron is on your phone.** Ultron for Android 1.0.6 is out as a test version. **[Download the APK and see what's new](https://github.com/codeWithNitish01/OpenUltron/releases/tag/android-v1.0.6-test)**
 
@@ -21,120 +21,380 @@
 [![Android](https://img.shields.io/badge/Android-test%20version%201.0.6-3DDC84)](#on-your-phone-android)
 [![Price](https://img.shields.io/badge/price-%240-brightgreen)](#is-it-really-free)
 
-**[⚡ Get it](#get-it)** · [What you can say](#what-you-can-say) · [All features](#everything-it-does) · [PC + phone together](#pc-and-phone-together) · [vs. Skydive](#pilot-vs-openai-skydive) · [Privacy](#privacy)
+**[⚡ Get it](#get-it)** · [Features](#features) · [Architecture](#architecture) · [PC + phone together](#pc-and-phone-together) · [vs. Skydive](#pilot-vs-openai-skydive) · [Privacy](#privacy)
 
 </div>
 
 ---
 
-## Changes made in this installation
+## Features
 
-This copy of OpenUltron was installed and configured as follows:
+OpenUltron is a multi-layer personal AI assistant spanning voice, desktop control, mobile, memory, agents, and 36+ messaging channels.
 
-| Step | Detail |
-|------|--------|
-| Source | Cloned from `https://github.com/codeWithNitish01/OpenUltron.git` into `C:\www\New folder` |
-| Python | Installed with `uv sync --extra desktop --extra voice --extra ultron-desktop --extra browser` (CPython 3.12.10, `.venv` at `C:\www\New folder\.venv`) |
-| Frontend | Installed with `npx -y npm@11.19.0 install` in `frontend/` |
-| PostgreSQL | Service `postgresql-x64-18-5006` running on port `5006`; database `ultron_db` exists |
-| DB credentials | `postgresql://postgres:Password09!@localhost:5006/ultron_db` (user `postgres`, password `Password09!`) |
-| Git remote | Added origin `https://github.com/harys-rifai/Ultimate-Ultron-avenger.git`, branch `main`, pushed all changes |
-| Scripts added | `run.sh` (launcher), `push.sh` (init + remote + commit + push to origin main) |
+### Voice assistant
 
-### Connection URL for the `db_query` tool
+| Feature | Description |
+|---------|-------------|
+| **Wake word** | "Ultron" (plus variants: ultron, ultran, altron, iron throne, etc.) with prefixes hey/hi/ok/okay. Local `openWakeWord` — audio never leaves your PC. |
+| **Speech-to-text** | `faster-whisper` (`tiny.en` for wake burst, `base` for commands). VAD filter, hotwords, configurable language (`ULTRON_STT_LANGUAGE`). |
+| **Text-to-speech** | Edge TTS neural voices (`en-US-ChristopherNeural` default, Hindi voice for Devanagari/Hinglish). Metallic voice FX via scipy comb filter + echo + low-pass + ring mod. Offline fallback: Windows SAPI / espeak-ng. |
+| **Voice ID** | WeSpeaker ResNet34 speaker verification (ONNX, VoxCeleb). Enroll from 3 voice clips; owner verified before actions and before pending-action "yes". |
+| **Languages** | English, Hindi (Devanagari/Hinglish detection), Brazilian Portuguese. `ULTRON_REPLY_LANGUAGE` forces reply language. |
 
-The `db_query` tool supports PostgreSQL via a `db_url` parameter. Use:
+### AI models & inference
 
+| Feature | Description |
+|---------|-------------|
+| **OmniRoute gateway** | Local OpenAI-compatible gateway (`127.0.0.1:20128`). Routes to free models (NVIDIA Nemotron, OpenRouter `:free`) with local Ollama fallback. Combo name `ultron-free`. |
+| **Direct cloud providers** | OpenAI (`gpt-6-luna`), Gemini (`gemini-3.8-flash`), Claude (`claude-haiku-5-5`), GLM (`glm-5.3-flash`), DeepSeek (`deepseek-chat`), OpenRouter, NVIDIA (`nemotron-3.5-lightning-30b-a3b`), Custom (`ULTRON_API_BASE`). Select via `ULTRON_PROVIDER`. |
+| **Local models** | Ollama engine (`/api/chat`, context 16K, tool-calling with control-token filtering). gemma.cpp via pygemma (in-process CPU). NVIDIA NIM. Nexa shim. |
+| **OpenAI-compatible engines** | vLLM, SGLang, llama.cpp, MLX, LM Studio, Exo, Uzu, Apple Foundation Models, Lemonade — all auto-registered via LiteLLM-compatible adapters. |
+| **Multi-engine routing** | Routes by model name prefix across engines. Cloud prefixes detected automatically (`gpt-`, `claude-`, `gemini-`, `openrouter/`, etc.). |
+
+### Pilot — AI drives your PC
+
+| Feature | Description |
+|---------|-------------|
+| **Desktop control** | Windows UI Automation: `desktop_elements`, `desktop_click`, `desktop_point` (screenshot + numbered tags + vision model), `desktop_scroll`, `desktop_drag`, `desktop_type`, `desktop_keys` (Ctrl+S, Alt+Tab, F12, etc.). Password fields never typed. Risky actions need user "yes". |
+| **PC control** | `open_app`, `open_website`, `system_status` (CPU/RAM/disk/top apps via psutil), `close_app`, `clean_temp_files`, `startup_apps`, `set_startup_app`. |
+| **Browser control** | Ultron's own Edge/Chrome profile: `browser_open`, `browser_read`, `browser_click`, `browser_type`, `browser_key`, `browser_devtools` (F12). Passwords refused. |
+| **Pilot mode** | Talk — Ultron drives the PC one command per line (`open "App"`, `click "Name"`, `point "look"`, `type "text"`, `press KEYS`, `scroll`, `wait MS`, `say "reply"`, `done "summary"`). Model: NVIDIA Qwen via OmniRoute, falls back to brain then local Ollama. Stop: Esc twice or move mouse >40px. |
+| **Floating cursor** | Overlay cursor renders during Pilot; `pilot_pill` pill UI. Windows-only. |
+| **Sentinel mode** | Orb vs humanoid 3D hologram look, saved to `ultron-look.json`. Voice state drives hologram reactions. |
+
+### HUD / Desktop UI
+
+| Feature | Description |
+|---------|-------------|
+| **Floating orb** | Always-on-top tkinter orb (transparent, drag-to-move, click=open HUD). Neural orb animations from `widget_orb/*.webp`. State-driven opacity/frames. |
+| **HUD window** | Full-screen HUD in Edge app mode. Chat, Dashboard, Settings, Agents, Data Sources, Logs, Get Started, Ultron pages. |
+| **Float HUD** | Shrinks HUD to small always-on-top camera. |
+| **Tray icon** | Background desktop app with tray icon, autostart (Windows Run key / Linux `.desktop`). |
+| **Humanoid mode** | Say *"Ultron, humanoid mode"* or pick in Settings → Look. |
+
+### Memory
+
+| Feature | Description |
+|---------|-------------|
+| **Short-term memory** | Conversation history (last 12 turns), pending drafts, recent PC actions, memory facts injected into guard prompt. |
+| **Long-term fact memory** | Background fact extraction via LLM. Event-bus driven (`CHAT_EXCHANGE_COMPLETED`). Per-fact provenance trust tiers (auto/trusted/untrusted). Quarantined facts excluded from recall. |
+| **Local fact store** | JSONL append-only store, atomic write+rename, cross-process file locking, max 1000 facts, dedupe, trust-tier promotion. |
+| **RAG / retrieval** | SQLite FTS5 BM25 (default, `~/.openjarvis/memory.db`), FAISS dense cosine, ColBERTv2 late-interaction MaxSim, BM25 Okapi, RRF hybrid fusion, knowledge graph, dense embeddings, chunking, ingest. |
+| **Memory API** | `POST /v1/memory/store`, `POST /v1/memory/search`, `GET /v1/memory/stats`, `GET /v1/memory/config`, `POST /v1/memory/index`. |
+
+### Tools (46+ registered)
+
+| Tool | Purpose |
+|------|---------|
+| `db_query` | SQLite (read-only default) + PostgreSQL via psycopg2. Read-only enforcement, dangerous keyword blocking, max_rows cap. |
+| `browser` | Playwright browser automation (navigate, click, type, screenshot, extract). |
+| `file_read` / `file_write` | Read/write files with size caps and sensitive-file blocking. |
+| `web_search` | You.com, Tavily, Serply, Firecrawl, DuckDuckGo fallback. URL fetch. |
+| `code_interpreter` | Python in hardened subprocess (AST allowlist, resource limits). |
+| `code_interpreter_docker` | Python in disposable Docker container. |
+| `shell_exec` | Sanitized shell commands (300s max, 100 KB output cap). |
+| `calculator` / `think` / `repl` | Safe math, reasoning scratchpad, persistent Python REPL. |
+| `apply_patch` / `git_tool` | Unified diff application, Git operations. |
+| `http_request` | HTTP with SSRF protection. |
+| `image_tool` / `pdf_tool` / `audio_tool` | Media operations. |
+| `weather` / `fx_macro` | Weather, FX/macro data. |
+| `llm_tool` | Delegate sub-query to engine. |
+| `memory_store/retrieve/search/index` | Memory operations. |
+| `knowledge_search/sql/scan_chunks` | RAG knowledge base (used by Deep Research). |
+| `channel_send/list/status` | Messaging channels. |
+| `schedule_task/list/pause/resume/cancel` | Scheduled tasks. |
+| `mcp_adapter` | External MCP servers. |
+| `agent_tools` | Agent spawn/list/kill/send. |
+| `skill_manage` / `user_profile_manage` | Skill management, MEMORY.md/USER.md updates. |
+| `proactive_tools` / `digest_collect` | Proactive actions, morning digest. |
+| `desktop_control` / `pc_control` / `browser_control` | Desktop/browser automation tools. |
+
+### Agents (31+)
+
+| Agent | Description |
+|-------|-------------|
+| `simple` | Single-turn, no tools. |
+| `orchestrator` | Multi-turn tool-calling loop (function_calling + structured modes). |
+| `native_react` | ReAct Thought/Action/Observation. |
+| `native_openhands` | CodeAct code execution + tools. |
+| `rlm` | Recursive LM with persistent REPL. |
+| `openhands` | Wraps openhands-sdk. |
+| `claude_code` | Claude Agent SDK via Node.js. |
+| `opencode` | opencode on local engine. |
+| `operative` | Persistent scheduled agent with state. |
+| `monitor_operative` | Long-horizon agent: memory extraction, observation compression, retrieval strategy, task decomposition. |
+| `deep_research` | Multi-hop research with citations (knowledge_search, knowledge_sql, scan_chunks, think, web_search). |
+| `channel_agent` | Channel-backed agent. |
+| `proactive_agent` | Proactive agent. |
+| `morning_digest` | Daily morning brief. |
+| **Persistent persona** | SOUL.md, MEMORY.md, USER.md injected into system prompts. Named personas in `~/.openjarvis/personas/<name>/`. |
+
+### Channels — 36+ messaging platforms
+
+All disabled by default. Enable via `[channel] enabled = true` in config.
+
+| Channel | Platform | Auth |
+|---------|----------|------|
+| telegram | Telegram Bot | Bot token |
+| discord | Discord Bot | Bot token |
+| slack | Slack Web API | Bot + App tokens |
+| whatsapp | WhatsApp Business API | API token |
+| whatsapp_baileys | WhatsApp (Baileys Node bridge) | QR code |
+| sendblue | iMessage/SMS | API key + secret (+ngrok) |
+| email | SMTP/IMAP | Credentials |
+| gmail | Gmail | — |
+| signal | Signal | Signal CLI |
+| google_chat | Google Chat | Service account |
+| irc | IRC | — |
+| webchat | Browser chat | — |
+| teams | MS Teams | Bot credentials |
+| matrix | Matrix | Homeserver + token |
+| mattermost | Mattermost | Bot token |
+| feishu | Feishu/Lark | App creds |
+| bluebubbles | iMessage | BlueBubbles server |
+| line | LINE | Access token |
+| viber | Viber | Auth token |
+| messenger | FB Messenger | Page token |
+| reddit | Reddit | OAuth |
+| mastodon | Mastodon | Access token |
+| xmpp | XMPP | JID + password |
+| rocketchat | Rocket.Chat | Creds |
+| zulip | Zulip | Bot email + key |
+| twitch | Twitch | OAuth |
+| nostr | Nostr | nsec private key |
+| imessage_daemon | iMessage daemon | — |
+
+API: `GET/POST /v1/channels`, `POST /v1/channels/send`, `GET /v1/channels/status`. Webhook routes for SendBlue/Twilio/Bluebubbles/WhatsApp.
+
+### Connectors — data sources
+
+Gmail, Google Calendar, Google Drive, Google Contacts, Google Tasks, Slack, Spotify, Strava, iMessage, Apple Calendar/Contacts/Health/Music/Notes, Notion, Obsidian, Dropbox, Outlook, GitHub Notifications, Granola, Oura, HackerNews, News RSS, Weather, WhatsApp, attachment store, embedding store, pipeline, retriever, sync engine.
+
+### Security
+
+| Feature | Description |
+|---------|-------------|
+| **Voice ID gate** | Owner voice verification before actions and pending-action confirmation. |
+| **Guardrails** | GuardrailsEngine wraps any inference engine. WARN/REDACT/BLOCK modes. Scans input + output. |
+| **Secret scanner** | Detects API keys (sk-, sk-ant-, AKIA, ghp_, stripe, PEM), passwords, DB connection strings, Slack tokens. |
+| **PII scanner** | SSN, credit cards (Visa/MC/Amex), email, phone, IPv4. |
+| **Prompt injection scanning** | InjectionScanner, taint analysis. |
+| **File policy** | Blocks `.env`, `*.pem`, `*.key`, `id_rsa`, `credentials.*`, `.htpasswd`, `.pgpass`, `.netrc`. |
+| **SSRF protection** | For browser + web_search URL fetch. |
+| **Subprocess sandbox** | Sandboxed shell execution. |
+| **RBAC capabilities** | Capability policies (shared/server profiles, default_deny), per-identity policy. |
+| **Rate limiter** | Per-identity + tool rate limits. |
+| **Audit log** | SQLite append-only audit log (`~/.openjarvis/audit.db`). |
+| **PostgreSQL audit** | `PostgresAuditMiddleware` records tool calls and chat to PostgreSQL. |
+| **Approval gates** | Risky PC/browser/email actions prepared then executed only after clear user "yes". Draft emails never auto-send. |
+| **Owner lock** | Gates self-dev, restart, tool changes. |
+
+### Mobile (Android)
+
+| Feature | Description |
+|---------|-------------|
+| **Android app** | Tauri-based Android app (test version 1.0.6). Runs on Xiaomi, Honor, Samsung, Motorola, Pixel. |
+| **Three ways to think** | Link PC, free AI key (OpenRouter/NVIDIA/Google), or on-device Gemma (2.5 GB, private, airplane mode). |
+| **Pilot on phone** | Reads screen buttons, taps, scrolls, types. STOP button always visible. Refuses banking/payment/password apps. Android 11+. |
+| **Camera** | Translate menus, identify objects, count calories (front/back/both camera). |
+| **Memory on phone** | Stays on device. Passwords, codes, card numbers never kept. |
+| **Phone-PC linking** | QR code pairing over Tailscale. Phone uses PC's AI, tools, voice. Shared chat history. |
+
+### Desktop app (`src/ultron/ultron_desktop.py`)
+
+- Tray icon, autostart, ensures OmniRoute + Ollama + Ultron server + HUD services.
+- Port-picking (8000/5173 fallbacks).
+- Mic handling with VAD, echo/barge-in detection, 8s follow-up listening window.
+- Whisper-based wake word, Voice ID, Mouth TTS queue.
+- Brain streaming chat, Ears listening loop.
+- Widget orb, HUD window management (focus, float).
+
+### API server (`src/ultron/server/`)
+
+| File | Purpose |
+|------|---------|
+| `app.py` | FastAPI factory: CORS, auth middleware, phone_link guard, PostgresAuditMiddleware, security middleware, timezone middleware, PostHog analytics, static SPA serving, graceful shutdown. |
+| `api_routes.py` | Agents, memory, traces, telemetry, skills, sessions, budget, metrics, WebSocket, speech, feedback, optimize routes. |
+| `ultron_brain.py` | Brain: chat, tools, Gmail drafts (read-only IMAP PEEK, drafts pending user "yes"), weather (Nominatim + Open-Meteo), web search (ddgs), instant commands, pilot/sentinel/vision integration, diagnostics, phone pairing, history. |
+| `cloud_router.py` | Direct cloud routing by model prefix. |
+| `ws_bridge.py` | WebSocket bridge for real-time HUD communication. |
+| `auth_middleware.py` | Authentication middleware. |
+| `session_store.py` | Session storage. |
+| `desktop_control.py` / `pc_control.py` / `browser_control.py` / `pilot_mode.py` | Desktop/browser/Pilot control. |
+| `sentinel_mode.py` | Orb/humanoid look toggle. |
+| `postgres_audit.py` | PostgreSQL audit middleware. |
+| `bugbounty.py` | Scoped recon sessions, out-of-scope refusal, no auto-report. |
+| `self_dev.py` | Self-modification (opt-in `ULTRON_SELF_DEV=1`). |
+
+### Scheduler
+
+- `TaskScheduler`: cron/interval/once tasks.
+- Morning brief (reminders + daily morning brief).
+- Scheduled-monitor agent docs.
+
+### Telemetry & traces
+
+- `TelemetryAggregator`: requests, tokens, latency, energy/GPU metrics, energy per token.
+- Prometheus metrics endpoint (`/v1/metrics`).
+- `TraceStore`: trace storage.
+- PostHog analytics.
+- GPU metrics auto-detect (NVIDIA, AMD, Apple).
+
+### Learning / optimization
+
+- Routing policy, intelligence policy, skill discovery.
+- Optimize store at `~/.openjarvis/optimize.db`.
+- `GET /v1/learning/stats`, `GET /v1/learning/policy`, `POST /v1/optimize/runs`.
+
+### Self-dev
+
+- Ultron can change its own code (opt-in `ULTRON_SELF_DEV=1`).
+- Actions: start/note/go/apply/stop/test/syscheck/list.
+- Minimal, surgical edits (Ponytail/Karpathy guidelines).
+
+### Bug bounty
+
+- Scoped recon sessions, `bugbounty_scope/recon/findings/report` tools.
+- Out-of-scope refusal, no auto-report.
+- `ULTRON_DISABLE_BUGBOUNTY` env.
+
+### MCP & A2A
+
+- External MCP servers via `mcp_adapter.py`.
+- Agent-to-agent protocol (`src/ultron/a2a/`).
+
+### CLI
+
+- `ultron ask`, `ultron chat`, `ultron serve`, `ultron gui`, `ultron doctor`, `ultron memory`, `ultron channel`, `ultron agents`.
+- Interactive picker.
+
+### Python SDK
+
+- `Ultron` class: `ask`, `ask_full`, `memory.index/search/stats`.
+
+### Energy monitor
+
+- Telemetry energy endpoints (`/v1/telemetry/energy`).
+
+---
+
+## Installation
+
+### Requirements
+
+| | |
+|---|---|
+| OS | Windows 10/11 for Pilot and most PC control. Desktop orb runs on Windows and Linux. Server, CLI, HUD run on macOS. |
+| Python | 3.11 – 3.13 |
+| [uv](https://docs.astral.sh/uv/getting-started/installation/) | Python package manager |
+| [Node.js](https://nodejs.org) 22.22+ | HUD frontend + OmniRoute |
+| [Ollama](https://ollama.com/download) | Local models (optional but recommended) |
+| [Rust](https://rustup.rs) | Only for the native extension (`--group desktop-native`) |
+| Microphone | For voice |
+
+### 1. Clone & install Python deps
+
+```bash
+git clone https://github.com/codeWithNitish01/OpenUltron.git
+cd OpenUltron
+uv sync --extra desktop --extra voice --extra ultron-desktop --extra browser
+cd frontend && npx -y npm@11.19.0 install && cd ..
 ```
-postgresql://postgres:Password09!@localhost:5006/ultron_db
+
+Drop `--group desktop-native` if you don't have Rust; everything still works, a little slower.
+
+### 2. Local LLM (Ollama) — optional but recommended
+
+```bash
+ollama pull qwen3.5:2b
+ollama run qwen3.5:2b "Say hi in five words"
 ```
 
-The `db_query` PostgreSQL backend requires `psycopg2-binary` (not a project dependency). Install it first:
+### 3. Free API key (NVIDIA Nemotron)
 
-```
-uv pip install psycopg2-binary
-```
+Go to [build.nvidia.com](https://build.nvidia.com), create a free account, get an API key starting with `nvapi-`.
 
-### Run scripts
+Optional: OpenRouter key (`sk-or-`) from [openrouter.ai](https://openrouter.ai).
 
-| Script | Purpose |
-|--------|---------|
-| `run.sh` | Starts Ultron: checks for `.venv/Scripts/python.exe`, then runs `python -m ultron.launcher "$@"` |
-| `push.sh` | Inits git (if needed), adds/sets origin, branches to `main`, stages all, commits, pushes to `origin main` |
+### 4. Keys file
 
-### Start the app
+Create `~/.openjarvis/cloud-keys.env` (Windows: `C:\Users\<you>\.openjarvis\cloud-keys.env`):
 
-Git Bash (this folder):
-```
-./run.sh
+```ini
+NVIDIA_API_KEY=nvapi-xxxxxxxx
+OPENROUTER_API_KEY=sk-or-xxxxxxxx
+ULTRON_CREATOR=YourName
 ```
 
-Windows PowerShell / CMD:
+### 5. Run
+
+**Windows (desktop app with orb):**
+```powershell
+.venv\Scripts\pythonw.exe -m ultron.ultron_desktop --open
 ```
-Start Ultron.cmd
+or double-click **`Start Ultron.cmd`**.
+
+**Any OS (server + HUD in browser):**
+```bash
+uv run ultron gui
 ```
-or:
+Open **http://localhost:5173/ultron**.
+
+**Terminal chat:**
+```bash
+uv run ultron
 ```
-.venv\Scripts\python.exe -m ultron.launcher
-```
+
+Say **"Ultron"**, then your question. Or say **"pilot mode"** to let it drive your PC.
 
 ---
 
 ## App architecture layout
 
-OpenUltron is a multi-layer assistant spanning a Python backend, a web/HUD frontend, and an Android client, with PostgreSQL as the relational database backend.
-
 ```
  OpenUltron Architecture
- ┌─────────────────────────────────────────────────────────────┐
- │  CLIENTS                                                    │
- │  ┌─────────────┐  ┌─────────────┐  ┌───────────────────┐   │
- │  │ Desktop HUD │  │ Android App │  │ Terminal / CLI    │   │
- │  │ (Vite + TS) │  │ (Kotlin/Java)│ │ (ultron CLI)      │   │
- │  └──────┬──────┘  └──────┬──────┘  └─────────┬─────────┘   │
- │         │                │                   │              │
- └─────────┼────────────────┼───────────────────┼──────────────┘
-           │ HTTP/WebSocket │ QR-code link      │ stdio/CLI    │
-           ▼                ▼                   ▼              │
- ┌─────────────────────────────────────────────────────────────┐
- │  API LAYER (FastAPI, src/ultron/server)                     │
- │  ┌─────────────┐  ┌─────────────┐  ┌───────────────────┐   │
- │  │ REST routes │  │ WebSocket   │  │ Auth middleware   │   │
- │  │ api_routes  │  │ ws_bridge   │  │ auth_middleware   │   │
- │  └──────┬──────┘  └──────┬──────┘  └─────────┬─────────┘   │
- │         │                │                   │              │
- └─────────┼────────────────┼───────────────────┼──────────────┘
-           │                │                   │              │
- ┌─────────┴────────────────┴───────────────────┴──────────────┐
- │  BRAIN / ENGINE LAYER                                       │
- │  ┌─────────────┐  ┌─────────────┐  ┌───────────────────┐   │
- │  │ ultron_brain│  │ cloud_router│  │ OmniRoute gateway │   │
- │  │ (AI orchest │  │ LLM engines │  │ free model router │   │
- │  │  + memory)  │  │ Ollama/vLLM │  │ (NVIDIA/OpenRouter)│   │
- │  └──────┬──────┘  └──────┬──────┘  └─────────┬─────────┘   │
- │         │                │                   │              │
- └─────────┼────────────────┼───────────────────┼──────────────┘
-           │                │                   │              │
- ┌─────────────────────────────────────────────────────────────┐
- │  TOOL LAYER (src/ultron/tools)                              │
- │  db_query · browser · file_read/write · web_search ·        │
- │  code_interpreter · knowledge_search · mcp_adapter · …      │
- └─────────────────────────────────────────────────────────────┘
-           │
-           ▼
- ┌─────────────────────────────────────────────────────────────┐
- │  DATABASE LAYER (PostgreSQL, port 5006)                     │
- │  Host: localhost    Port: 5006                              │
- │  DB name: ultron_db                                         │
- │  User: postgres                                             │
- │  Password: Password09!                                      │
- │  Connection URL:                                            │
- │  postgresql://postgres:Password09!@localhost:5006/ultron_db │
- │                                                             │
- │  Tool: db_query (src/ultron/tools/db_query.py)              │
- │  - SQLite (default, in-memory)                              │
- │  - PostgreSQL via psycopg2 (psycopg2-binary required)       │
- └─────────────────────────────────────────────────────────────┘
+ ┌─────────────────────────────────────────────────────────────────────────┐
+ │  CLIENTS                                                                │
+ │  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────────────┐   │
+ │  │ Desktop HUD │  │ Android App │  │ Terminal / CLI (ultron)     │   │
+ │  │ (Vite + TS) │  │ (Tauri)     │  │                             │   │
+ │  └──────┬──────┘  └──────┬──────┘  └──────────────┬──────────────┘   │
+ │         │                │                         │                  │
+ └─────────┼────────────────┼─────────────────────────┼──────────────────┘
+           │ HTTP/WebSocket │ QR-code + Tailscale     │ stdio/CLI        │
+           ▼                ▼                         ▼                  │
+ ┌─────────────────────────────────────────────────────────────────────────┐
+ │  API LAYER — FastAPI (src/ultron/server/)                              │
+ │  REST routes · WebSocket bridge · Auth middleware · Session store ·     │
+ │  Postgres audit · Phone link · CORS · Static SPA                        │
+ └─────────────────────────────────────────────────────────────────────────┘
+           │                │                         │                  │
+ ┌─────────┴────────────────┴─────────────────────────┴──────────────────┐
+ │  BRAIN / ENGINE LAYER                                                  │
+ │  ultron_brain · cloud_router · OmniRoute · Ollama · vLLM ·             │
+ │  gemma.cpp · NIM · LiteLLM · Apple FM · Nexa · Lemonade                │
+ └─────────────────────────────────────────────────────────────────────────┘
+           │                │                         │                  │
+ ┌─────────────────────────────────────────────────────────────────────────┐
+ │  TOOL LAYER — 46+ tools (src/ultron/tools/)                            │
+ │  db_query · browser · file_read/write · web_search · code_interpreter  │
+ │  shell_exec · memory · knowledge · channel · mcp_adapter · agent_tools │
+ └─────────────────────────────────────────────────────────────────────────┘
+           │                │                         │                  │
+ ┌─────────────────────────────────────────────────────────────────────────┐
+ │  DATABASE LAYER — PostgreSQL (port 5006)                               │
+ │  Host: localhost    Port: 5006                                         │
+ │  DB name: ultron_db                                                    │
+ │  User: postgres                                                        │
+ │  Password: Password09!                                                 │
+ │  Connection URL:                                                       │
+ │  postgresql://postgres:Password09!@localhost:5006/ultron_db            │
+ │                                                                        │
+ │  Tool: db_query (src/ultron/tools/db_query.py)                         │
+ │  - SQLite (default, in-memory)                                         │
+ │  - PostgreSQL via psycopg2 (install psycopg2-binary)                   │
+ │  - Read-only enforcement, dangerous keyword blocking                   │
+ └─────────────────────────────────────────────────────────────────────────┘
 ```
 
 ### Layer details
@@ -142,132 +402,47 @@ OpenUltron is a multi-layer assistant spanning a Python backend, a web/HUD front
 | Layer | Location | Responsibility |
 |-------|----------|----------------|
 | **Clients** | `frontend/src`, `desktop/`, `android/` | User-facing HUD, desktop tray/orb, Android app, terminal CLI |
-| **API Layer** | `src/ultron/server/` | FastAPI server with REST routes, WebSocket bridge, auth middleware, session store |
-| **Brain / Engine** | `src/ultron/engine/`, `src/ultron/ultron_brain.py`, `src/ultron/cloud_router.py` | AI orchestration, LLM engine routing (Ollama, vLLM, cloud), OmniRoute free-model gateway |
-| **Tool Layer** | `src/ultron/tools/` | Executable tools: db_query, browser, file I/O, web search, code interpreter, MCP adapter, etc. |
-| **Database** | PostgreSQL `localhost:5006`, db `ultron_db` | Relational storage accessed via `db_query` tool (`postgresql://postgres:Password09!@localhost:5006/ultron_db`) |
+| **API Layer** | `src/ultron/server/` | FastAPI server: REST routes, WebSocket bridge, auth middleware, session store, Postgres audit |
+| **Brain / Engine** | `src/ultron/engine/`, `src/ultron/ultron_brain.py`, `src/ultron/cloud_router.py` | AI orchestration, LLM engine routing, OmniRoute free-model gateway |
+| **Tool Layer** | `src/ultron/tools/` | 46+ executable tools: db_query, browser, file I/O, web search, code interpreter, MCP adapter, etc. |
+| **Agents** | `src/ultron/agents/` | 31+ agents: simple, orchestrator, ReAct, OpenHands, deep_research, operative, monitor_operative, etc. |
+| **Memory** | `src/ultron/memory/`, `src/ultron/tools/storage/` | Short-term + long-term fact memory, RAG (SQLite FTS5, FAISS, ColBERT, BM25, hybrid) |
+| **Security** | `src/ultron/security/` | Voice ID, guardrails, secret/PII scanning, injection detection, audit log, approval gates |
+| **Channels** | `src/ultron/channels/` | 36+ messaging platforms |
+| **Connectors** | `src/ultron/connectors/` | Gmail, Calendar, Drive, Slack, Spotify, Notion, Obsidian, Dropbox, etc. |
 | **Infrastructure** | `rust/`, `scripts/`, `deploy/`, `configs/` | Native Rust extensions, install scripts, deployment configs, example configs |
 
-### Key files and directories
+### Key files
 
 - `src/ultron/server/app.py` — FastAPI application entry point
 - `src/ultron/server/api_routes.py` — REST API endpoints
-- `src/ultron/server/ws_bridge.py` — WebSocket bridge for real-time HUD communication
+- `src/ultron/server/ws_bridge.py` — WebSocket bridge for HUD
 - `src/ultron/server/auth_middleware.py` — Authentication middleware
 - `src/ultron/server/session_store.py` — Session storage
 - `src/ultron/ultron_brain.py` — Assistant brain / AI orchestration
 - `src/ultron/cloud_router.py` — Cloud model routing
 - `src/ultron/tools/db_query.py` — SQLite + PostgreSQL query tool
-- `frontend/src/` — Vite + TypeScript frontend (components, pages, hooks, lib)
+- `frontend/src/` — Vite + TypeScript frontend
 - `desktop/` — Tauri desktop app (tray icon, orb, wake word)
 - `android/` — Android client app
 - `rust/crates/ultron-python` — Native PyO3 Rust extension
 - `configs/` — Example configuration files
-- `deploy/` — Deployment configurations (Render blueprint, etc.)
+- `deploy/` — Deployment configurations
 - `scripts/install` — Installer scripts
 
-### Database connection
+### Database connection for `db_query`
 
-To query PostgreSQL from the `db_query` tool, use:
-
-```
-postgresql://postgres:Password09!@localhost:5006/ultron_db
-```
-
-Install `psycopg2-binary` first (required for PostgreSQL support):
+Install `psycopg2-binary` first:
 
 ```
 uv pip install psycopg2-binary
 ```
 
----
+Then use this connection URL:
 
-## Get it
-
-| 💻 **PC (Windows 10/11)** | 📱 **Phone (Android)** |
-|---|---|
-| 1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Node.js 22.22+](https://nodejs.org) | 1. Download [`Ultron-1.0.6-test-arm64.apk`](https://github.com/codeWithNitish01/OpenUltron/releases/tag/android-v1.0.6-test) on your phone |
-| 2. Clone the repo and [install it](#on-your-pc-windows) | 2. Open it and allow the install |
-| 3. Double-click **`Start Ultron.cmd`** | 3. Pick how it thinks: your PC, a free AI key, or Google Gemma on the phone itself |
-| 4. Say **"Ultron, what's the weather?"** | 4. Tap the orb and ask **"What's the weather in Pune?"** |
-
-You can use either one alone. If you have both, [link them](#pc-and-phone-together) with a QR code.
-
----
-
-## What you can say
-
-| 💻 **To your PC** | 📱 **To your phone** |
-|---|---|
-| 🌦️ *"Ultron, what's the weather, and when's my first meeting?"* | 🌦️ *"Will it rain tomorrow?"* |
-| ⏰ *"Ultron, remind me to call Mom at 7."* | ⏰ *"Remind me in 20 minutes to check the oven."* |
-| 👀 *"Ultron, what's on my screen?"* | 📷 Point the camera at a menu and tap **Translate** |
-| 📧 *"Ultron, any new mail from my boss?"* | 🅿️ *"Remember that I park on level 3."* Later: *"Where did I park?"* |
-| 🎵 *"Ultron, pause the music."* | 🔦 *"Turn on the flashlight."* *"Volume 40."* *"Next song."* |
-| 🖱️ *"Pilot mode. Open YouTube and play lo-fi music."* | 🎯 Tap the crosshair: *"Open Clock and set an alarm for 7."* |
-| ✍️ *"Pilot mode. Post on X: I just taught my PC to listen to me."* It waits for your **"yes"** before it posts. | ✍️ *"Write Lovely photo under Asha's post."* It waits for your **Yes** before it posts. |
-
-<sub>The two recordings at the top are real runs: Calculator on Windows, and a demo page on an Android emulator. The other Pilot lines are examples of what you can ask. How far Pilot gets depends on the app and on the AI model you use.</sub>
-
----
-
-## Everything it does
-
-| | 💻 **PC** | 📱 **Phone** |
-|---|:---:|:---:|
-| Ask by voice, get a spoken answer | ✅ | ✅ |
-| Type instead of talking | ✅ | ✅ |
-| **Pilot**: clicks or taps, scrolls and types in your apps | ✅ | ✅ Android 11+ |
-| Asks before it posts, sends, buys or deletes | ✅ | ✅ |
-| Weather, news and web search | ✅ | ✅ |
-| Reminders | ✅ | ✅ in your clock app |
-| Alarms and timers | ✅ as reminders | ✅ |
-| Remembers what you tell it | ✅ | ✅ |
-| Music, volume, open an app | ✅ | ✅ |
-| Camera: ask about what you show it | ✅ | ✅ front, back or both |
-| Works offline | ✅ with Ollama | ✅ with Google Gemma |
-| Free AI keys, or your own paid one | ✅ | ✅ |
-| Orb and humanoid looks, 7 colours | ✅ | ✅ |
-| Wake word "Ultron", hands-free | ✅ | Tap to talk for now |
-| Voice ID: answers only your voice | ✅ | |
-| Calendar and Gmail | ✅ | Through your linked PC |
-
-### 💻 On the PC
-
-- **Hands-free.** The "Ultron" wake word and speech-to-text run offline. Answers come back in a deep, metallic voice.
-- **Voice ID.** It learns your voice on your PC and ignores the ones it doesn't recognise, like the TV or a friend shouting "Ultron".
-- **Pilot.** It drives Windows apps and websites with its own red cursor, and reuses the windows and tabs you already have open. Press **Esc twice** or move the mouse to stop it.
-- **Instant commands.** Time, volume, media, brightness, lock and opening apps take about 0.1 s, with no AI call.
-- **Your day.** Reminders, a morning brief, Google Calendar, and Gmail that reads and drafts but never sends.
-- **Vision mode.** Show your webcam a meal or a product and ask about it. Hold up an open palm to make Ultron stop talking.
-- **"What's on my screen?"** A model on your own PC looks and explains. The screenshot stays there.
-- **PC care.** System status, app usage, start-up apps, closing apps and clearing temporary files.
-- **Browser, files and clipboard.** It opens web pages, reads them, clicks and types in them, opens your files, and reads your clipboard when you ask.
-- **Telegram.** Send a text or a voice note from anywhere and get a voice reply.
-- **Languages.** English, Hindi and Brazilian Portuguese.
-- **The looks.** A floating orb on your desktop and a full-screen HUD. Prefer a face? Say *"humanoid mode"*.
-
-<div align="center">
-<img src="assets/ultron-looks.png" alt="The Ultron HUD on the PC: the red neural orb on the left, the humanoid Sentinel hologram on the right" width="820">
-</div>
-
-### 📱 On the phone
-
-- **Instant commands.** Alarms, timers, reminders, flashlight, volume, battery, music, calls, opening apps and settings pages. They need no AI key, and all but playing a new song work without internet.
-- **Routines.** *"When I say movie time, volume 40, turn off the flashlight and open Netflix."* Then just say *"Movie time."*
-- **Pilot.** It reads the buttons on the screen, then taps, scrolls and types for you. A **STOP** button stays on top. It refuses banking, payment and password apps, and never types into password boxes.
-- **Camera.** Translate a menu, ask what something is, or count calories, with the back camera, the front one, or both at once.
-- **Weather, news and web search**, with no PC needed.
-- **Memory.** *"Remember that I park on level 3."* It stays on the phone. Passwords, codes and card numbers are never kept.
-- **Three ways to think.** Your PC's brain, free keys from OpenRouter, NVIDIA or Google, or Google's Gemma on the phone itself (2.5 GB, once), which is private and works in airplane mode.
-- **No surprise bills.** Claude and OpenAI keys work too, but only after you switch one on and accept the cost warning.
-- **Keys stay safe.** They're encrypted with the Android Keystore and left out of backups.
-
-<div align="center">
-<img src="assets/android-screens.webp" alt="Ultron on Android: the humanoid look, a French menu translated by the camera, a remembered parking spot on a real Pixel 10, the free and paid AI keys, and linking to a PC" width="820">
-</div>
-
-<sub>**This is a test version.** It has run on real Xiaomi, Honor, Samsung, Motorola and Pixel phones. Pilot and the newest fixes still need more of them: [tell us how it goes on yours](https://github.com/codeWithNitish01/OpenUltron/issues/150). There's no Play Store or iPhone version yet.</sub>
+```
+postgresql://postgres:Password09!@localhost:5006/ultron_db
+```
 
 ---
 
@@ -293,37 +468,7 @@ The link runs over [Tailscale](https://tailscale.com), so only your own devices 
 | Stop it | Esc twice, or take the mouse | Esc twice, or move the mouse |
 | Ignores other voices | Not stated | **Yes** |
 
-<sub>Skydive details from [OpenAI's announcement](https://openai.com/index/meet-skydive/), checked December 17, 2026. We haven't raced them, so we don't claim Pilot is faster. Open Ultron is not affiliated with OpenAI.</sub>
-
----
-
-## Quick start
-
-### On your PC (Windows)
-
-You need **Windows 10/11**, [uv](https://docs.astral.sh/uv/getting-started/installation/), [Node.js 22.22+](https://nodejs.org) and a microphone.
-
-```bash
-git clone https://github.com/codeWithNitish01/OpenUltron.git
-cd OpenUltron
-uv sync --extra desktop --extra voice --extra ultron-desktop --extra browser
-cd frontend && npx -y npm@11.19.0 install && cd ..
-```
-
-Grab a free key at **[build.nvidia.com](https://build.nvidia.com)** (starts with `nvapi-`) and set up the free model router in [steps 3 and 4](#3-free-nvidia-nemotron-api-key). Then double-click **`Start Ultron.cmd`** and try:
-
-> **"Ultron, what's the weather?"** … then **"Ultron, pilot mode. Open Calculator and add 12 and 30."**
-
-Pilot looks at up to 8 screens per request. For a long job it stops and asks; say *"keep going"* and it carries on.
-
-### On your phone (Android)
-
-1. On the phone, download `Ultron-1.0.6-test-arm64.apk` from the [release page](https://github.com/codeWithNitish01/OpenUltron/releases/tag/android-v1.0.6-test), open it and allow the install. It's a test version, so Android will warn you that it isn't from the Play Store.
-2. Choose how Ultron should think: **Link my PC**, **AI key** (free from OpenRouter, NVIDIA or Google), or **On this phone** (Gemma, best with 6 GB of memory or more). You can add the others later.
-3. Tap the orb and talk, or type. The camera button is on the left.
-4. For Pilot, tap the crosshair and allow **Ultron Pilot** in Android's Accessibility settings. It switches itself off after 5 quiet minutes and when the phone locks.
-
-The timers, alarms, flashlight and volume work before you add any key. More in [android/README.md](android/README.md).
+<sub>Skydive details from [OpenAI's announcement](https://openai.com/index/meet-skydive/), checked December 17, 2026. Open Ultron is not affiliated with OpenAI.</sub>
 
 ---
 
@@ -332,273 +477,34 @@ The timers, alarms, flashlight and volume work before you add any key. More in [
 **On the PC**
 
 - Everything listens on `127.0.0.1` only. Telemetry from upstream is switched off.
-- Your wake word, speech-to-text and voiceprint stay on your PC. Only the text of your request goes to the AI model you chose, and the voice assistant can run fully local.
+- Your wake word, speech-to-text and voiceprint stay on your PC. Only the text of your request goes to the AI model you chose.
 - API keys, one-time codes and card numbers are scrubbed before anything reaches a cloud model.
-- "What's on my screen" uses a **local** vision model; those screenshots never leave your PC.
-- Vision mode sends one webcam frame per question to a free cloud vision model. It's never saved.
-- When you ask about your mail, calendar or the web, that text goes to the model you chose, like any request.
-- Pilot's driver is a free cloud model by default; you can point `ULTRON_PILOT_MODEL` at another one. Pilot sends the AI the **names** of the buttons on screen. Only to click an icon with no name does it send one picture of that one window to a free cloud vision model, never while a password field is showing, and Ultron doesn't log the picture. That model provider's own policy applies.
+- "What's on my screen" uses a **local** vision model; screenshots never leave your PC.
+- Vision mode sends one webcam frame per question to a free cloud vision model. Never saved.
+- Pilot sends button names to the AI. Only to click an icon with no name does it send one picture of that one window, never while a password field is showing.
 
 **On the phone**
 
 - What you ask goes only to the AI you chose. With Gemma it stays on the phone.
-- Web searches go to DuckDuckGo or Wikipedia, news to Google News, and your city to Open-Meteo. No key or account is sent with them.
+- Web searches go to DuckDuckGo or Wikipedia, news to Google News, city to Open-Meteo. No key or account sent with them.
 - Speech-to-text uses your phone's own speech service.
-- Pilot sends the words on the screen to your AI. Card numbers and one-time codes are hidden first.
-- On its free plan, Google may use what you send to improve its products.
+- Pilot sends screen words to your AI. Card numbers and one-time codes hidden first.
 
-Full write-up: [SECURITY-ASSESSMENT.md](SECURITY-ASSESSMENT.md). Found a vulnerability? Please open a private security advisory instead of a public issue.
-
----
-
-<details>
-<summary><b>📖 Full setup guide</b> (local models, free API keys, model router, keys file, running on macOS/Linux)</summary>
-
-## How it fits together
-
-```
- you ──voice──▶ orb / HUD ──▶ Ultron server (127.0.0.1:8000)
-                                    │
-                                    ├──▶ OmniRoute (127.0.0.1:20128) ──▶ NVIDIA Nemotron (free)
-                                    │                                 └─▶ OpenRouter :free models
-                                    └──▶ Ollama (127.0.0.1:11434) ── local fallback + vision
-```
-
-## Requirements
-
-| | |
-|---|---|
-| OS | Windows 10/11 for Pilot and most PC control (opening apps by name also works on macOS and Linux). The desktop orb runs on Windows and Linux. The server, CLI and HUD also run on macOS. |
-| Python | 3.11 – 3.13 |
-| [uv](https://docs.astral.sh/uv/getting-started/installation/) | Python package manager |
-| [Node.js](https://nodejs.org) 22.22+ | HUD frontend + OmniRoute |
-| [Ollama](https://ollama.com/download) | Local models (optional but recommended) |
-| [Rust](https://rustup.rs) | Only for the native extension (`--group desktop-native`) |
-| A microphone | For voice |
-
-## 1. Install
-
-> For a non-interactive / agent-driven setup checklist, see [`docs/getting-started/voice-assistant.md`](docs/getting-started/voice-assistant.md).
-
-```bash
-git clone https://github.com/codeWithNitish01/OpenUltron.git
-cd OpenUltron
-uv sync --extra desktop --extra voice --extra ultron-desktop --extra browser --group desktop-native
-cd frontend && npx -y npm@11.19.0 install && cd ..
-```
-
-Drop `--group desktop-native` if you do not have Rust installed; everything still works, a little slower.
-
-## 2. Local LLM (Ollama)
-
-1. Install Ollama from [ollama.com/download](https://ollama.com/download) and start it.
-2. Pull the default fallback model (≈2 GB, runs on 4 GB VRAM or CPU):
-
-   ```bash
-   ollama pull qwen3.5:2b
-   ```
-
-3. Check it answers:
-
-   ```bash
-   ollama run qwen3.5:2b "Say hi in five words"
-   ```
-
-Want a different local model? Pull it and set `OMNIROUTE_LOCAL_FALLBACK=<model>` (step 5). The same model is used for "what's on my screen" unless you set `ULTRON_VISION_MODEL`.
-
-**Fully offline?** Skip steps 3–4. Ultron answers from Ollama whenever OmniRoute is unreachable. Expect slower replies (≈2–3 s to first word on a mid-range GPU vs. under 1 s on the cloud).
-
-## 3. Free NVIDIA Nemotron API key
-
-NVIDIA hosts Nemotron models for free (rate-limited) on its developer API.
-
-1. Go to **[build.nvidia.com](https://build.nvidia.com)** and sign in or create a free NVIDIA Developer account.
-2. Search for **Nemotron** and open a model page.
-3. Click **Get API Key** (sometimes shown as *Generate API Key*) and copy the key. It starts with `nvapi-`.
-4. Keep it somewhere safe. You will paste it into OmniRoute in the next step, and optionally into `cloud-keys.env`.
-
-**Optional second provider: OpenRouter.** Sign in at [openrouter.ai](https://openrouter.ai), open **Keys** → **Create Key** (starts with `sk-or-`). Models whose name ends in `:free` cost nothing. Having two providers means one being rate-limited does not stop Ultron.
-
-> Free tiers change. If a model disappears, pick another free one in OmniRoute; no code changes needed.
-
-## 4. OmniRoute (free model router)
-
-OmniRoute is a local OpenAI-compatible gateway. Ultron sends every chat to it, and it tries your free models in order, falling back automatically.
-
-1. Install and start it:
-
-   ```bash
-   npm install -g omniroute
-   omniroute --no-open
-   ```
-
-   On Windows, set `OMNIROUTE_SERVER_HOST=127.0.0.1` first so it only listens locally (the desktop app does this for you).
-
-2. Open the dashboard at **http://127.0.0.1:20128**.
-3. Under providers, add **NVIDIA** with your `nvapi-…` key, and **OpenRouter** with your `sk-or-…` key if you have one.
-4. Create a **combo** named exactly **`ultron-free`** and add models in this order:
-   1. an NVIDIA Nemotron model (fast "lightning"/"nano" variants first, bigger ones second)
-   2. one or two OpenRouter `:free` models
-5. Keep client API-key auth **off** for local use. Ultron calls OmniRoute from the same machine without a key.
-
-> **Keep OmniRoute's storage key stable.** OmniRoute encrypts saved provider keys. Put a fixed `STORAGE_ENCRYPTION_KEY` in `~/.omniroute/.env` (any long random string, e.g. `openssl rand -hex 32`). Without it, your saved keys become unreadable after a restart.
-
-Using a different combo name? Set `OMNIROUTE_MODELS=<name>`. Pilot uses a free NVIDIA model through OmniRoute by default; set `ULTRON_PILOT_MODEL` to pick another.
-
-### Or skip OmniRoute: use Gemini, OpenAI, Claude, GLM or any other AI directly
-
-Put two lines in your keys file (step 5) and Ultron talks to that provider itself:
-
-```ini
-ULTRON_PROVIDER=gemini
-GEMINI_API_KEY=your-key
-```
-
-| `ULTRON_PROVIDER` | Key name | Default model |
-|---|---|---|
-| `gemini` | `GEMINI_API_KEY` ([Google AI Studio](https://aistudio.google.com/apikey)) | `gemini-3.8-flash` |
-| `openai` | `OPENAI_API_KEY` | `gpt-6-luna` |
-| `claude` | `ANTHROPIC_API_KEY` | `claude-haiku-5-5` |
-| `glm` | `ZAI_API_KEY` ([Z.ai](https://z.ai)) | `glm-5.3-flash` |
-| `deepseek` | `DEEPSEEK_API_KEY` | `deepseek-chat` |
-| `openrouter` | `OPENROUTER_API_KEY` | `nvidia/nemotron-3.5-lightning:free` |
-| `nvidia` | `NVIDIA_API_KEY` | `nvidia/nemotron-3.5-lightning-30b-a3b` |
-| `custom` | `ULTRON_API_KEY`, plus `ULTRON_API_BASE=https://…/v1` | set `ULTRON_BRAIN_MODEL` |
-
-`custom` covers any other OpenAI-compatible service (Groq, Mistral, Together, LM Studio and so on). `ULTRON_BRAIN_MODEL=<model>` picks another model from your provider. If the provider fails, Ultron falls back to your local Ollama model. One provider at a time: for automatic failover between several, use OmniRoute.
-
-## 5. Your keys file
-
-Create `~/.openjarvis/cloud-keys.env` (on Windows: `C:\Users\<you>\.openjarvis\cloud-keys.env`). The desktop app loads it at start and never logs the values. It lives outside the repo, so it can never be committed.
-
-```ini
-# Required for the cloud brain (also stored in OmniRoute)
-NVIDIA_API_KEY=nvapi-xxxxxxxx
-OPENROUTER_API_KEY=sk-or-xxxxxxxx
-
-# Optional: your name. Swapped in on THIS PC only, never sent to a cloud model.
-ULTRON_CREATOR=YourName
-
-# Optional: Telegram bot (get a token from @BotFather)
-TELEGRAM_BOT_TOKEN=
-
-# Optional: Gmail read + draft (use a Google "App password", not your real password)
-GMAIL_ADDRESS=
-GMAIL_APP_PASSWORD=
-
-# Optional: Google Calendar secret iCal URL (Calendar settings → "Secret address in iCal format")
-GOOGLE_CALENDAR_ICS=
-
-# Optional tuning
-ULTRON_HOME_CITY=
-OMNIROUTE_LOCAL_FALLBACK=qwen3.5:2b
-
-# Optional: talk to the orb in another language (example: Brazilian Portuguese)
-ULTRON_STT_LANGUAGE=pt
-ULTRON_REPLY_LANGUAGE=Brazilian Portuguese
-ULTRON_VOICE=pt-BR-AntonioNeural
-ULTRON_DESKTOP_STT=small
-```
-
-`ULTRON_STT_LANGUAGE` is the Whisper language code the orb listens for (default `en`). Use a multilingual Whisper model with it (`small` or `base`, not the default `base.en`). `ULTRON_REPLY_LANGUAGE` makes the orb always answer in that language, and `ULTRON_VOICE` picks a matching Edge neural voice. In the HUD, pick **Settings → Language you speak → Português (Brasil)**.
-
-Then set the model in `~/.openjarvis/config.toml`:
-
-```toml
-[intelligence]
-default_model = "ultron-free"
-```
-
-## 6. Run it
-
-**Windows (desktop app with the orb):**
-
-```powershell
-.venv\Scripts\pythonw.exe -m ultron.ultron_desktop --open
-```
-
-or double-click **`Start Ultron.cmd`**. This starts OmniRoute and the Ultron server hidden, shows the tray icon and floating orb, and opens the HUD. Right-click the orb or tray icon for options (mute mic, private offline voice, quit).
-
-**Linux (desktop app with the orb):**
-
-```bash
-uv sync --extra desktop --extra voice --extra ultron-desktop --extra browser --python 3.11
-.venv/bin/python -m ultron.ultron_desktop --open
-```
-
-Use Python 3.11 on Linux: the wake word's `tflite-runtime` has no Linux wheels for newer Pythons. The tray icon needs AppIndicator support (on Arch: `libayatana-appindicator`, on Ubuntu: `gir1.2-ayatanaappindicator3-0.1`) plus `uv pip install PyGObject`. Without it the app still runs, but the tray icon does not show on Wayland bars such as Waybar. Tk must be installed too (`tk` / `python3-tk`). Install `espeak-ng` for the private offline voice. The HUD opens in Edge, Chromium, Chrome or Brave if one is installed. Pilot and floating the HUD are Windows-only for now, and the orb shows on a dark square because Tk on Linux has no see-through colour.
-
-**Any OS (server + HUD in the browser):**
-
-```bash
-uv run ultron gui
-```
-
-Then open **http://localhost:5173/ultron**.
-
-**Talk to it:** say **"Ultron"**, then your question. Or click the core in the HUD. Say **"pilot mode"** (or press **PILOT** in the HUD) to let it drive.
-
-> Only one listener runs at a time. While the HUD's mic is on, the floating orb pauses itself so you are not answered twice. Turn the HUD mic off (or close it) and the orb resumes within ~8 seconds.
-
-## More about the voice assistant
-
-- **Voice ID.** On first start Ultron asks you to read three short sentences and learns your voice. The voiceprint is a small file in `~/.openjarvis`, made by a local model, and never leaves your PC. Say "learn my voice" to redo it, or "forget my voice" to turn it off (both are also in Settings → Your voice).
-- **The neural orb.** The HUD's core is a live WebGL2 dust cloud: it ripples as you talk, folds tighter the harder Ultron thinks, spins two rings while a tool runs and pulses as it speaks. Open `/ultron?orbdemo` to tour every state; Settings → Core switches back to the classic sphere.
-- **Two looks.** Say *"Ultron, humanoid mode"* (or *"back to the orb"*), or pick it in Settings → Look. Your choice is remembered.
-- **Safety.** Approval gates on side effects, an action log, CSRF + DNS-rebinding protection. Your name is swapped in on your PC after the reply comes back, never sent to the model.
-- **The whole OpenJarvis framework.** Agents, skills, presets, memory backends, evals and the learning loop are all still here via the `ultron` CLI:
-
-  ```bash
-  uv run ultron                     # chat in the terminal
-  uv run ultron init --preset deep-research --force
-  uv run ultron ask "Summarize this repo"
-  uv run ultron doctor              # check your setup
-  ```
-
-  Presets (`morning-digest-*`, `deep-research`, `code-assistant`, `scheduled-monitor`, `chat-simple`), skills, memory, agents and evals are documented in [`docs/`](docs/).
-
-## Troubleshooting
-
-| Symptom | Fix |
-|---|---|
-| Orb doesn't react to "Ultron" | A HUD tab is listening (see the note above), or the wrong mic is picked. Check `~/.openjarvis/desktop.log` for `Listening on …` and `Wake check:` lines. |
-| "Network error" opening the HUD | Vite listens on `localhost` (IPv6 on some PCs). Use `http://localhost:5173`, not `127.0.0.1`. |
-| Empty replies from Nemotron | Leave `OMNIROUTE_REASONING` unset (default `none`). Reasoning mode spends the whole reply on hidden thinking. |
-| Provider keys "expired" after restart | Set a fixed `STORAGE_ENCRYPTION_KEY` in `~/.omniroute/.env` and re-enter the keys once. |
-| `npm error Unsupported engine` | Your Node.js came with an older npm. Run `npx -y npm@11.19.0 install` in the `frontend` folder instead of `npm install`. |
-| Slow first local reply | Normal: the model loads into memory once (10–20 s), then stays warm. |
-| `ultron gui` won't start after an update | Close any open `ultron chat` window (it locks `ultron.exe`) and run `uv sync` again. |
-| Windows 11 Smart App Control blocks `ultron.exe` (`os error 4551`) | Ultron starts its server and HUD through `python.exe -m ultron.cli` to avoid spawning the unsigned `ultron.exe` launcher. If Windows still blocks a CLI command, run `.venv\Scripts\python.exe -m ultron.cli doctor` instead of `ultron doctor`. |
-| "Pilot mode needs desktop control" | Pilot runs on Windows only, and needs `ULTRON_DISABLE_DESKTOP_CONTROL` unset. |
-
-Logs: `~/.openjarvis/desktop.log` (orb) and `~/.openjarvis/server.log` (server).
-
-</details>
+Full write-up: [SECURITY-ASSESSMENT.md](SECURITY-ASSESSMENT.md).
 
 ---
 
 ## FAQ
 
-**Is Pilot like OpenAI's Skydive?** Same idea: you say what you want and an AI operates your device. Pilot is free, open source and runs on Windows and Android; Skydive is part of paid ChatGPT plans. See the [comparison](#pilot-vs-openai-skydive).
+**Will it pay for things on its own?** No. It asks for your "yes" before clicks that buy, send, delete or install, and it never types passwords, PINs or card numbers.
 
-**Will it pay for things on its own?** No. It asks for your "yes" before clicks that buy, send, delete or install, and it never types passwords, PINs or card numbers. Paying is yours.
+**Is it safe to leave on?** With Voice ID on, it answers only voices it recognises as yours. It stops when you press Esc twice or touch the mouse, and switches Pilot off after 5 quiet minutes.
 
-**Is it safe to leave on?** With Voice ID on, it answers only voices it recognises as yours. It stops when you press Esc twice or touch the mouse, and switches Pilot off after 5 quiet minutes. It still clicks real buttons, so watch it the first few times.
+**Does Pilot work on macOS or Linux?** Not yet. It uses Windows UI Automation.
 
-**Does Pilot work on macOS or Linux?** Not yet. It uses Windows UI Automation. A port is the most wanted contribution.
-
-<a id="is-it-really-free"></a>
-**Is it really free?** Yes. NVIDIA and OpenRouter both offer free, rate-limited tiers, and Ollama is free and fully local. You never need a credit card to run Ultron. Pilot uses the same free key as the assistant, so there's no extra account.
-
-**Is there an iPhone app, or a Play Store version?** Not yet. The Android app is a download from this repo while we test it.
-
-**Do I need the PC to use the phone app?** No. It works alone with a free key, or offline with Gemma. Linking a PC adds the PC's tools, such as your calendar and Gmail.
-
-**Can Pilot use every app on my phone?** No. It refuses banking, payment and password apps, and it can tap the wrong thing in others, so watch it work. It needs Android 11 or newer.
+**Is it really free?** Yes. NVIDIA and OpenRouter both offer free, rate-limited tiers, and Ollama is free and fully local. You never need a credit card.
 
 **Does it need a GPU?** No. Speech-to-text runs on the CPU. A 4 GB GPU makes the local fallback model faster.
-
-**Why "Ultron"?** A villain-red take on the personal assistant. The `openjarvis` import name is kept so upstream updates still merge cleanly.
 
 ---
 
@@ -609,7 +515,7 @@ uv sync --extra dev
 uv run pytest tests/ -q
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Most wanted: **testing the Android app on real phones** ([checklist](https://github.com/codeWithNitish01/OpenUltron/issues/150#issuecomment-7962760645)), **Pilot on macOS/Linux**, more instant commands, new wake-word variants, translations, new voices.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Most wanted: testing the Android app on real phones, Pilot on macOS/Linux, more instant commands, new wake-word variants, translations, new voices.
 
 ## Roadmap
 
@@ -627,47 +533,15 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Most wanted: **testing the Android app o
 
 ---
 
-<div align="center">
-
-### If you want AI that works for you and not a subscription, give it a ⭐
-
-[![Star History](https://api.star-history.com/svg?repos=codeWithNitish01/OpenUltron&type=Date)](https://star-history.com/#codeWithNitish01/OpenUltron&Date)
-
-</div>
-
----
-
 ## Credits: OpenJarvis
 
-Open Ultron would not exist without **[OpenJarvis](https://github.com/open-jarvis/OpenJarvis)**, created and owned by the **[open-jarvis](https://github.com/open-jarvis)** organization and developed at Stanford's **[Hazy Research](https://hazyresearch.stanford.edu/)** and **[Scaling Intelligence Lab](https://scalingintelligence.stanford.edu/)** ([Stanford SAIL](https://ai.stanford.edu/)), as part of the [Intelligence Per Watt](https://www.intelligence-per-watt.ai/) research initiative.
+Open Ultron is built on **[OpenJarvis](https://github.com/open-jarvis/OpenJarvis)**, developed at Stanford's Hazy Research and Scaling Intelligence Lab.
 
-**OpenJarvis authors:** Jon Saad-Falcon, Avanika Narayan, Robby Manihani, Tanvir Bhathal, Herumb Shandilya, Hakki Orhun Akengin, Gabriel Bo, Andrew Park, Matthew Hart, Caia Costello, Chuan Li, Christopher Ré and Azalia Mirhoseini.
+**What comes from OpenJarvis:** the framework: engine layer (Ollama, vLLM, cloud engines), agents, tools and registries, memory and storage backends, skills, connectors, channels, presets, eval suite, learning loop, Rust security crates, CLI, base web/desktop UI.
 
-**What comes from OpenJarvis:** the framework itself: the engine layer (Ollama, vLLM, cloud engines), agents, tools and registries, memory and storage backends, skills, connectors, channels, presets, the eval suite, the learning loop, the Rust security crates, the CLI and the base web/desktop UI.
+**What Open Ultron adds:** voice assistant layer, Android app, Pilot: desktop orb and tray app, offline wake word, holographic HUD, Pilot mode, OmniRoute free-model engine with local fallback, assistant brain and tools, Ultron voice, Telegram voice notes, secret redaction, telemetry removal.
 
-**What Open Ultron adds:** the voice assistant layer, the Android app and Pilot: desktop orb and tray app, offline "Ultron" wake word, the holographic HUD, Pilot mode, the OmniRoute free-model engine with local fallback, the assistant brain and its tools (PC, browser, desktop control, reminders, calendar, Gmail, screen reading), the Ultron voice, Telegram voice notes, secret redaction for assistant tool output, and telemetry removal.
-
-Open Ultron is a derivative work used under the [Apache License 2.0](LICENSE); the original copyright notice is kept and attribution is in [NOTICE](NOTICE). Project site: [openjarvis.stanford.edu](https://openjarvis.stanford.edu/). If you use the framework in research, please cite the original paper:
-
-```bibtex
-@misc{saadfalcon2026openjarvispersonalaipersonal,
-      title={OpenJarvis: Personal AI, On Personal Devices},
-      author={Jon Saad-Falcon and Avanika Narayan and Robby Manihani and Tanvir Bhathal and Herumb Shandilya and Hakki Orhun Akengin and Gabriel Bo and Andrew Park and Matthew Hart and Caia Costello and Chuan Li, Christopher Ré and Azalia Mirhoseini},
-      year={2026},
-      eprint={2605.17172},
-      archivePrefix={arXiv},
-      primaryClass={cs.LG},
-      url={https://arxiv.org/abs/2605.17172},
-}
-```
-
-Voice ID uses the [WeSpeaker](https://github.com/wenet-e2e/wespeaker) ResNet34 speaker model trained on VoxCeleb ([model](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM), CC BY 4.0), run locally with onnxruntime.
-
-Pilot on Android builds on [OpenPhoneUse](https://github.com/joungminsung/OpenPhoneUse) (MIT) by joungminsung, and the phone's instant commands are adapted from [@vikas-kashyap97](https://github.com/vikas-kashyap97)'s app. The full list is in [android/CREDITS.md](android/CREDITS.md).
-
-Pilot mode's one-command-per-line design was inspired by [Freefall](https://github.com/walidboulanouar/freefall) (MIT) by Walid Boulanouar.
-
-Ultron is an independent project and is not affiliated with or endorsed by the OpenJarvis authors, OpenAI, NVIDIA, OpenRouter or OmniRoute. Skydive is a product of OpenAI.
+Open Ultron is a derivative work used under the [Apache License 2.0](LICENSE).
 
 ## License
 
