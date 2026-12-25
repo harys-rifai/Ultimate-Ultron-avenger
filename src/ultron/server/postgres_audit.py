@@ -221,8 +221,7 @@ def _record(event_type: str, **fields: Any) -> bool:
         store.write(event_type, **fields)
     except Exception as exc:
         detail = (
-            "PostgreSQL audit driver is unavailable; install the "
-            "postgres-audit extra."
+            "PostgreSQL audit driver is unavailable; install the postgres-audit extra."
             if isinstance(exc, ModuleNotFoundError)
             else "PostgreSQL audit write failed (%s); events may be missing."
         )
@@ -309,9 +308,8 @@ class PostgresAuditMiddleware(BaseHTTPMiddleware):
     """Record API request metadata without reading headers, query, or bodies."""
 
     async def dispatch(self, request, call_next):
-        if (
-            request.method not in {"GET", "POST"}
-            or not request.url.path.startswith("/v1/")
+        if request.method not in {"GET", "POST"} or not request.url.path.startswith(
+            "/v1/"
         ):
             return await call_next(request)
 

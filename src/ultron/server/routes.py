@@ -185,9 +185,11 @@ def _audit_stream_response(response, *, source: str, session_id: str):
 
         try:
             async for chunk in iterator:
-                text = chunk.decode("utf-8", errors="replace") if isinstance(
-                    chunk, bytes
-                ) else str(chunk)
+                text = (
+                    chunk.decode("utf-8", errors="replace")
+                    if isinstance(chunk, bytes)
+                    else str(chunk)
+                )
                 buffer += text
                 while "\n" in buffer:
                     line, buffer = buffer.split("\n", 1)

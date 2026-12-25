@@ -1,0 +1,201 @@
+from __future__ import annotations
+
+from unittest.mock import MagicMock
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from ultron.core.config import UltronConfig
+from ultron.server import postgres_audit, routes, ultron_brain
+from ultron.server.app import create_app
+
+
+class _Cursor:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, tuple | None]] = []
+
+    def execute(self, query: str, params: tuple | None = None) -> None:
+        self.calls.append((query, params))
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args) -> None:
+        return None
+
+
+class _Connection:
+    def __init__(self) -> None:
+        self.closed = 0
+        self.cursor_instance = _Cursor()
+        self.commits = 0
+        self.rollbacks = 0
+
+    def cursor(self) -> _Cursor:
+        return self.cursor_instance
+
+    def commit(self) -> None:
+        self.commits += 1
+
+    def rollback(self) -> None:
+        self.rollbacks += 1
+
+    def close(self) -> None:
+        self.closed = 1
+
+
+def _app():
+    engine = MagicMock()
+    engine.engine_id = "mock"
+    engine.health.return_value = True
+    engine.list_models.return_value = ["test-model"]
+    engine.generate.return_value = {
+        "content": "Answer from mock",
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        "model": "test-model",
+        "finish_reason": "stop",
+    }
+
+    async def stream(*_args, **_kwargs):
+        yield "Streamed answer"
+
+    engine.stream = stream
+    config = UltronConfig()
+    config.analytics.enabled = False
+    config.traces.enabled = False
+    config.security.enabled = False
+    return create_app(engine, "test-model", config=config)
+
+
+def test_postgres_store_redacts_chat_and_prunes_old_rows():
+    connection = _Connection()
+    store = postgres_audit.PostgresAuditStore("postgresql://not-used", "harys")
+    store._connect = lambda: connection
+
+    store.write(
+        "chat",
+        source="chat_api",
+        session_id="session-1",
+        role="user",
+        content=(
+            "My password: hunter2; "
+            "postgresql://postgres:dbPass09@localhost:5006/ultron_db"
+        ),
+    )
+
+    sql = [query for query, _params in connection.cursor_instance.calls]
+    insert = next(
+        params
+        for query, params in connection.cursor_instance.calls
+        if query == postgres_audit._INSERT
+    )
+    assert any("INTERVAL '90 days'" in query for query in sql)
+    assert insert[1] == "harys"
+    assert "hunter2" not in insert[8]
+    assert "dbPass09" not in insert[8]
+    assert insert[8].count("[hidden]") >= 2
+    assert connection.commits == 1
+
+
+def test_http_middleware_records_metadata_for_api_requests(monkeypatch):
+    events = []
+    monkeypatch.setattr(
+        postgres_audit,
+        "record_http_request",
+        lambda *args, **kwargs: events.append((args, kwargs)),
+    )
+    client = TestClient(_app())
+
+    response = client.get("/v1/models?token=should-not-be-logged")
+
+    assert response.status_code == 200
+    assert len(events) == 1
+    args, kwargs = events[0]
+    assert args[:3] == ("GET", "/v1/models", 200)
+    assert kwargs["source"] == "api"
+    assert kwargs["session_id"]
+    assert "token=" not in args[1]
+
+
+def test_chat_completion_records_user_and_assistant(monkeypatch):
+    events = []
+    monkeypatch.setattr(
+        routes,
+        "record_chat",
+        lambda role, content, **kwargs: events.append((role, content, kwargs)),
+    )
+    client = TestClient(_app())
+
+    response = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "test-model",
+            "messages": [{"role": "user", "content": "hello"}],
+        },
+    )
+
+    assert response.status_code == 200
+    assert [(role, content) for role, content, _kwargs in events] == [
+        ("user", "hello"),
+        ("assistant", "Answer from mock"),
+    ]
+    assert events[0][2]["source"] == "chat_api"
+    assert events[0][2]["session_id"] == events[1][2]["session_id"]
+
+
+def test_streaming_chat_records_completed_assistant_text(monkeypatch):
+    events = []
+    monkeypatch.setattr(
+        routes,
+        "record_chat",
+        lambda role, content, **kwargs: events.append((role, content, kwargs)),
+    )
+    client = TestClient(_app())
+
+    response = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "test-model",
+            "messages": [{"role": "user", "content": "hello"}],
+            "stream": True,
+        },
+    )
+
+    assert response.status_code == 200
+    assert any(
+        role == "assistant" and content == "Streamed answer"
+        for role, content, _kwargs in events
+    )
+
+
+def test_hud_history_records_redacted_chat_entries(tmp_path, monkeypatch):
+    events = []
+    monkeypatch.setattr(
+        ultron_brain, "_history_file", lambda: tmp_path / "history.jsonl"
+    )
+    monkeypatch.setattr(
+        postgres_audit,
+        "record_chat",
+        lambda role, content, **kwargs: events.append((role, content, kwargs)),
+    )
+    app = FastAPI()
+    app.include_router(ultron_brain.ultron_router)
+    client = TestClient(app)
+
+    response = client.post(
+        "/v1/ultron/history",
+        headers={"origin": "http://localhost:5173", "host": "localhost"},
+        json={
+            "entries": [
+                {"id": "u1", "role": "user", "text": "Hi", "from": "pc"},
+                {"id": "a1", "role": "ultron", "text": "Hello", "from": "pc"},
+            ]
+        },
+    )
+
+    assert response.status_code == 200
+    assert [(role, content) for role, content, _kwargs in events] == [
+        ("user", "Hi"),
+        ("assistant", "Hello"),
+    ]
+    assert all(kwargs["source"] == "pc" for _role, _content, kwargs in events)
