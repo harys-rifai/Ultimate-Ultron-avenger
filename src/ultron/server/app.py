@@ -543,8 +543,13 @@ def create_app(
 
     app.add_middleware(phone_link.guard_middleware)
 
-    from ultron.server.postgres_audit import PostgresAuditMiddleware
+    from ultron.server.postgres_audit import (
+        PostgresAuditMiddleware,
+        initialize_postgres_audit_store,
+    )
 
+    if initialize_postgres_audit_store():
+        logger.info("PostgreSQL audit store initialized.")
     app.add_middleware(PostgresAuditMiddleware)
 
     # Register CORS last so it is the outermost middleware. In addition to

@@ -136,6 +136,22 @@ def test_postgres_store_redacts_chat_and_prunes_old_rows():
     assert connection.commits == 1
 
 
+def test_postgres_store_initializes_schema_without_waiting_for_first_event():
+    connection = _Connection()
+    store = postgres_audit.PostgresAuditStore("postgresql://not-used", "harys")
+    store._connect = lambda: connection
+
+    store.initialize()
+
+    queries = [query for query, _params in connection.cursor_instance.calls]
+    assert postgres_audit._CREATE_TABLE in queries
+    assert postgres_audit._CREATE_INDEX in queries
+    assert any("INTERVAL '90 days'" in query for query in queries)
+    assert postgres_audit._INSERT not in queries
+    assert store._schema_ready
+    assert connection.commits == 1
+
+
 def test_agent_tool_events_capture_name_outcome_and_duration(monkeypatch):
     events = []
     monkeypatch.setattr(

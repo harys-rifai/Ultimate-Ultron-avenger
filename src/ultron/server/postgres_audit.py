@@ -94,6 +94,42 @@ class PostgresAuditStore:
         self._connection = psycopg2.connect(self._dsn, connect_timeout=2)
         return self._connection
 
+    def initialize(self) -> None:
+        """Create the audit schema before requests arrive."""
+        with self._lock:
+            if self._schema_ready:
+                return
+            connection = None
+            try:
+                connection = self._connect()
+                now = time.monotonic()
+                with connection.cursor() as cursor:
+                    cursor.execute(_CREATE_TABLE)
+                    cursor.execute(_CREATE_INDEX)
+                    cursor.execute(_PRUNE)
+                connection.commit()
+                self._schema_ready = True
+                self._next_prune = now + _PRUNE_INTERVAL_S
+                self._retry_after = 0.0
+            except Exception:
+                if connection is not None:
+                    try:
+                        connection.rollback()
+                    except Exception as cleanup_error:
+                        logger.warning(
+                            "PostgreSQL audit rollback failed (%s).",
+                            type(cleanup_error).__name__,
+                        )
+                    try:
+                        self.close()
+                    except Exception as cleanup_error:
+                        logger.warning(
+                            "PostgreSQL audit connection cleanup failed (%s).",
+                            type(cleanup_error).__name__,
+                        )
+                self._retry_after = time.monotonic() + _RETRY_DELAY_S
+                raise
+
     def write(
         self,
         event_type: str,
@@ -218,6 +254,29 @@ def _get_store() -> PostgresAuditStore | None:
             _store = PostgresAuditStore(dsn, actor)
             _store_signature = signature
         return _store
+
+
+def initialize_postgres_audit_store() -> bool:
+    """Create the PostgreSQL audit table at server startup when configured."""
+    try:
+        store = _get_store()
+        if store is None:
+            return False
+        store.initialize()
+    except Exception as exc:
+        detail = (
+            "PostgreSQL audit driver is unavailable; install the postgres-audit extra."
+            if isinstance(exc, ModuleNotFoundError)
+            else "PostgreSQL audit initialization failed (%s); events may be missing."
+        )
+        if "%s" in detail:
+            _warn_limited(
+                f"postgres-init-{type(exc).__name__}", detail, type(exc).__name__
+            )
+        else:
+            _warn_limited("postgres-driver", detail)
+        return False
+    return True
 
 
 def _record(event_type: str, **fields: Any) -> bool:
