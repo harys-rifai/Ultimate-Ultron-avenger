@@ -10,12 +10,111 @@ import pytest
 from ultron.server.session_store import SessionStore
 
 
+class _PostgresCursor:
+    def __init__(self) -> None:
+        self.executed: list[tuple[str, tuple | None]] = []
+        self.batches: list[tuple[str, list[tuple]]] = []
+
+    def execute(self, query: str, params: tuple | None = None) -> None:
+        self.executed.append((query, params))
+
+    def executemany(self, query: str, params) -> None:
+        self.batches.append((query, list(params)))
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args) -> None:
+        return None
+
+
+class _PostgresConnection:
+    def __init__(self) -> None:
+        self.cursor_instance = _PostgresCursor()
+        self.commits = 0
+        self.closed = False
+
+    def cursor(self):
+        return self.cursor_instance
+
+    def commit(self) -> None:
+        self.commits += 1
+
+    def close(self) -> None:
+        self.closed = True
+
+
 @pytest.fixture
 def store():
     with tempfile.TemporaryDirectory() as tmpdir:
         s = SessionStore(db_path=str(Path(tmpdir) / "sessions.db"))
         yield s
         s.close()
+
+
+def test_postgres_mode_imports_legacy_sessions_without_deleting_source(
+    tmp_path, monkeypatch
+):
+    import sqlite3
+
+    db_path = tmp_path / "sessions.db"
+    legacy = sqlite3.connect(db_path)
+    legacy.execute(
+        "CREATE TABLE channel_sessions ("
+        "sender_id TEXT NOT NULL, channel_type TEXT NOT NULL, "
+        "conversation_history TEXT NOT NULL, "
+        "preferred_notification_channel TEXT, pending_response TEXT, "
+        "created_at TIMESTAMP, updated_at TIMESTAMP, "
+        "PRIMARY KEY (sender_id, channel_type))"
+    )
+    legacy.execute(
+        "INSERT INTO channel_sessions VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            "legacy-user",
+            "telegram",
+            '[{"role":"user","content":"hello"}]',
+            "slack",
+            None,
+            "2026-01-01 10:00:00",
+            "2026-01-01 11:00:00",
+        ),
+    )
+    legacy.commit()
+    legacy.close()
+    connection = _PostgresConnection()
+    monkeypatch.setenv("POSTGRES_CONNECTION_STRING", "postgresql://configured")
+    monkeypatch.setattr("ultron.server.session_store.get_config_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        "ultron.server.session_store._connect_postgres", lambda _dsn: connection
+    )
+
+    migrated = SessionStore()
+
+    statements = [query for query, _params in connection.cursor_instance.executed]
+    migration_query, imported_rows = connection.cursor_instance.batches[0]
+    assert any(
+        "CREATE TABLE IF NOT EXISTS ultron_channel_sessions" in query
+        for query in statements
+    )
+    assert "ON CONFLICT (sender_id, channel_type) DO NOTHING" in migration_query
+    assert imported_rows == [
+        (
+            "legacy-user",
+            "telegram",
+            '[{"role":"user","content":"hello"}]',
+            "slack",
+            None,
+            "2026-01-01 10:00:00",
+            "2026-01-01 11:00:00",
+        )
+    ]
+    check = sqlite3.connect(db_path)
+    try:
+        assert check.execute("SELECT COUNT(*) FROM channel_sessions").fetchone()[0] == 1
+    finally:
+        check.close()
+    migrated.close()
+    assert connection.closed
 
 
 class TestGetOrCreate:

@@ -18,6 +18,15 @@ logger = logging.getLogger(__name__)
 _MAX_HISTORY_TURNS = 20
 
 
+def _connect_postgres(dsn: str):
+    import psycopg2
+    from psycopg2.extras import RealDictCursor
+
+    return psycopg2.connect(
+        dsn, connect_timeout=2, cursor_factory=RealDictCursor
+    )
+
+
 def _db_locked(func):
     """Serialize access to a session-store connection shared by worker threads."""
 
@@ -58,17 +67,12 @@ class SessionStore:
         self._create_tables()
 
     def _open_postgres(self, dsn: str, legacy_path: Path) -> None:
-        import psycopg2
-        from psycopg2.extras import RealDictCursor
-
         from ultron.server.postgres_audit import (
             _CREATE_CHANNEL_SESSIONS,
             _CREATE_CHANNEL_SESSIONS_INDEX,
         )
 
-        self._pg = psycopg2.connect(
-            dsn, connect_timeout=2, cursor_factory=RealDictCursor
-        )
+        self._pg = _connect_postgres(dsn)
         with self._pg.cursor() as cursor:
             cursor.execute(_CREATE_CHANNEL_SESSIONS)
             cursor.execute(_CREATE_CHANNEL_SESSIONS_INDEX)
