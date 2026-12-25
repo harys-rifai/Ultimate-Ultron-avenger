@@ -115,6 +115,38 @@ _CREATE_CHANNEL_SESSIONS_INDEX = """
 CREATE INDEX IF NOT EXISTS ultron_channel_sessions_updated_at_idx
 ON ultron_channel_sessions (updated_at)
 """
+_CREATE_SESSIONS = """
+CREATE TABLE IF NOT EXISTS ultron_sessions (
+    session_id TEXT PRIMARY KEY,
+    user_id TEXT,
+    display_name TEXT NOT NULL DEFAULT '',
+    channel_ids TEXT NOT NULL DEFAULT '{}',
+    created_at DOUBLE PRECISION NOT NULL,
+    last_activity DOUBLE PRECISION NOT NULL,
+    metadata TEXT NOT NULL DEFAULT '{}'
+)
+"""
+_CREATE_SESSION_MESSAGES = """
+CREATE TABLE IF NOT EXISTS ultron_session_messages (
+    message_id BIGSERIAL PRIMARY KEY,
+    legacy_message_id BIGINT UNIQUE,
+    session_id TEXT NOT NULL REFERENCES ultron_sessions(session_id)
+        ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    channel TEXT NOT NULL DEFAULT '',
+    timestamp DOUBLE PRECISION NOT NULL,
+    metadata TEXT NOT NULL DEFAULT '{}'
+)
+"""
+_CREATE_SESSION_MESSAGE_INDEX = """
+CREATE INDEX IF NOT EXISTS ultron_session_messages_session_idx
+ON ultron_session_messages (session_id, timestamp, message_id)
+"""
+_CREATE_SESSIONS_USER_INDEX = """
+CREATE INDEX IF NOT EXISTS ultron_sessions_user_idx
+ON ultron_sessions (user_id)
+"""
 _CREATE_SCHEMA = (
     _CREATE_TABLE,
     _CREATE_INDEX,
@@ -126,6 +158,10 @@ _CREATE_SCHEMA = (
     _CREATE_SERVER_CONFIG,
     _CREATE_CHANNEL_SESSIONS,
     _CREATE_CHANNEL_SESSIONS_INDEX,
+    _CREATE_SESSIONS,
+    _CREATE_SESSION_MESSAGES,
+    _CREATE_SESSION_MESSAGE_INDEX,
+    _CREATE_SESSIONS_USER_INDEX,
 )
 _PRUNE = (
     "DELETE FROM ultron_audit_events "

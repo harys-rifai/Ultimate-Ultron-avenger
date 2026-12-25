@@ -6,6 +6,8 @@ Supports consolidation and decay.
 from __future__ import annotations
 
 import json
+import os
+import re
 import sqlite3
 import time
 import uuid
@@ -62,8 +64,35 @@ class Session:
         self.last_activity = time.time()
 
 
+class _PostgresCompatConnection:
+    """Keep the session queries backend-neutral while adapting qmark binds."""
+
+    def __init__(self, dsn: str) -> None:
+        import psycopg2
+
+        self._connection = psycopg2.connect(dsn, connect_timeout=2)
+
+    def execute(self, query: str, params=()):
+        query = re.sub(r"\bsessions\b", "ultron_sessions", query)
+        query = re.sub(
+            r"\bsession_messages\b", "ultron_session_messages", query
+        )
+        cursor = self._connection.cursor()
+        cursor.execute(query.replace("?", "%s"), params)
+        return cursor
+
+    def commit(self) -> None:
+        self._connection.commit()
+
+    def rollback(self) -> None:
+        self._connection.rollback()
+
+    def close(self) -> None:
+        self._connection.close()
+
+
 class SessionStore:
-    """SQLite-backed session persistence with consolidation and decay."""
+    """Persist cross-channel sessions in PostgreSQL on the server, SQLite locally."""
 
     def __init__(
         self,
@@ -73,11 +102,83 @@ class SessionStore:
         consolidation_threshold: int = 100,
     ) -> None:
         self._db_path = Path(db_path)
-        self._db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(str(self._db_path), check_same_thread=False)
         self._max_age_hours = max_age_hours
         self._consolidation_threshold = consolidation_threshold
+        self._postgres = not str(db_path) and bool(
+            os.environ.get("POSTGRES_CONNECTION_STRING", "").strip()
+        )
+        if self._postgres:
+            self._conn = _PostgresCompatConnection(
+                os.environ["POSTGRES_CONNECTION_STRING"].strip()
+            )
+            self._create_postgres_tables()
+            self._migrate_sqlite_data()
+            return
+        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(str(self._db_path), check_same_thread=False)
         self._create_tables()
+
+    def _create_postgres_tables(self) -> None:
+        from ultron.server.postgres_audit import (
+            _CREATE_SESSION_MESSAGE_INDEX,
+            _CREATE_SESSION_MESSAGES,
+            _CREATE_SESSIONS,
+            _CREATE_SESSIONS_USER_INDEX,
+        )
+
+        for statement in (
+            _CREATE_SESSIONS,
+            _CREATE_SESSION_MESSAGES,
+            _CREATE_SESSION_MESSAGE_INDEX,
+            _CREATE_SESSIONS_USER_INDEX,
+        ):
+            self._conn.execute(statement)
+        self._conn.commit()
+
+    def _migrate_sqlite_data(self) -> None:
+        if not self._db_path.is_file():
+            return
+        legacy = sqlite3.connect(str(self._db_path))
+        legacy.row_factory = sqlite3.Row
+        try:
+            sessions = legacy.execute(
+                "SELECT session_id, user_id, display_name, channel_ids, "
+                "created_at, last_activity, metadata FROM sessions"
+            ).fetchall()
+            messages = legacy.execute(
+                "SELECT id, session_id, role, content, channel, timestamp, "
+                "metadata FROM session_messages ORDER BY id"
+            ).fetchall()
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc).lower():
+                return
+            raise
+        finally:
+            legacy.close()
+
+        for row in sessions:
+            self._conn.execute(
+                """
+                INSERT INTO ultron_sessions (
+                    session_id, user_id, display_name, channel_ids,
+                    created_at, last_activity, metadata
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (session_id) DO NOTHING
+                """,
+                tuple(row),
+            )
+        for row in messages:
+            self._conn.execute(
+                """
+                INSERT INTO ultron_session_messages (
+                    legacy_message_id, session_id, role, content,
+                    channel, timestamp, metadata
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (legacy_message_id) DO NOTHING
+                """,
+                tuple(row),
+            )
+        self._conn.commit()
 
     def _create_tables(self) -> None:
         self._conn.executescript("""
