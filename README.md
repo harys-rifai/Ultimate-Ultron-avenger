@@ -1,6 +1,7 @@
 <div align="center">
 
 <img src="assets/ultron-banner.png" alt="Open Ultron: the glowing red neural orb next to the word ULTRON" width="820">
+<img src="assets/ultron-logo.png" alt="Ultron logo" width="200" style="margin-top: 1rem;">
 
 # Talk to your PC or your phone. It answers. Then it does the work.
 
@@ -24,6 +25,25 @@
 **[⚡ Get it](#get-it)** · [Features](#features) · [Architecture](#architecture) · [PC + phone together](#pc-and-phone-together) · [vs. Skydive](#pilot-vs-openai-skydive) · [Privacy](#privacy)
 
 </div>
+
+---
+
+## Demo
+
+Watch Ultron in action:
+
+| Desktop demo | Home dashboard |
+|:---:|:---:|
+| <img src="assets/ultron-demo.gif" alt="Ultron desktop demo" width="500"> | <img src="assets/home.png" alt="Ultron home dashboard" width="500"> |
+
+<sub>Left: Pilot mode driving Windows apps. Right: Ultron home dashboard with chat, settings, and tools.</sub>
+
+<details>
+<summary>🎥 OpenJarvis demo reel</summary>
+
+<img src="assets/openjarvis_demo_reel.webp" alt="OpenJarvis demo reel" width="820">
+
+</details>
 
 ---
 
